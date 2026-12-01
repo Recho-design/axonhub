@@ -531,7 +531,7 @@ func TestOutboundPersistentStream_TerminalEventPublishesPerformance(t *testing.T
 		stream:          streams.SliceStream([]*httpclient.StreamEvent{{Data: []byte("[DONE]")}}),
 		perf:            perf,
 		state:           &PersistenceState{Perf: perf, ChannelService: channelService},
-		terminalTracker: NewStreamTerminalTrackerForRequest(nil),
+		terminalTracker: NewStreamTerminalTrackerForRequest(nil, nil),
 		transformer:     &mockTransformer{},
 	}
 
@@ -570,7 +570,7 @@ func TestOutboundPersistentStream_ContentErrorPublishesFailure(t *testing.T) {
 		stream:          streams.SliceStream([]*httpclient.StreamEvent{{Data: []byte("[DONE]")}}),
 		perf:            perf,
 		state:           &PersistenceState{Perf: perf, ChannelService: channelService},
-		terminalTracker: NewStreamTerminalTrackerForRequest(nil),
+		terminalTracker: NewStreamTerminalTrackerForRequest(nil, nil),
 		transformer:     &mockTransformer{},
 		contentErrorMatcher: pipeline.NewContentErrorMatcher([]pipeline.ContentErrorPattern{
 			{Pattern: "rate limit exceeded"},
