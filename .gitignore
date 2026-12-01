@@ -165,6 +165,8 @@ config.schema.json
 *.db-shm
 *.db-wal
 .agents/summary
+.agents/notes/
+.agents/specs/
 .factory
 .omo/
 .omc/
