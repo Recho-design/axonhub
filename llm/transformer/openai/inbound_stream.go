@@ -182,6 +182,15 @@ func (s *openAIInboundStream) separateFinishReason(resp *llm.Response) *llm.Resp
 			continue
 		}
 
+		// A terminal chunk whose only delta is a reasoning signature (Gemini/Copilot
+		// thought signature) is the provider's single end-of-turn carrier. The
+		// signature itself cannot be represented in OpenAI SSE, but deferring this
+		// finish would replace that one frame with synthesized finish/usage frames
+		// and drop the carrier the upstream fix (#2721/#3035) exists to keep.
+		if _, pending := s.pendingFinish[choice.Index]; !pending && signatureTerminalChoice(choice) {
+			continue
+		}
+
 		// Always defer: even a delta-free terminal chunk may be followed by more
 		// deltas from the same choice (observed from Gemini parallel tool calls),
 		// and a late generic "stop" must not override a stronger earlier reason
@@ -209,6 +218,30 @@ func (s *openAIInboundStream) separateFinishReason(resp *llm.Response) *llm.Resp
 	}
 
 	return resp
+}
+
+// signatureTerminalChoice reports whether a finished choice carries nothing but a
+// reasoning signature besides finish_reason. The signature has no OpenAI SSE carrier,
+// so stripping the finish from such a chunk would leave an empty chunk that has to be
+// dropped, and the provider's single terminal frame would become synthesized frames.
+func signatureTerminalChoice(choice *llm.Choice) bool {
+	delta := choice.Delta
+	if delta == nil || delta.ReasoningSignature == nil || *delta.ReasoningSignature == "" {
+		return false
+	}
+	if choice.Logprobs != nil {
+		return false
+	}
+
+	return delta.Content.Content == nil &&
+		len(delta.Content.MultipleContent) == 0 &&
+		(delta.ReasoningContent == nil || *delta.ReasoningContent == "") &&
+		(delta.Reasoning == nil || *delta.Reasoning == "") &&
+		len(delta.ReasoningItems) == 0 &&
+		len(delta.Annotations) == 0 &&
+		len(delta.ToolCalls) == 0 &&
+		delta.Refusal == "" &&
+		delta.Audio == nil
 }
 
 // finishReasonRank orders finish reasons by information value: specific
