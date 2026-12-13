@@ -184,13 +184,8 @@ func (m *ContentErrorMatcher) DetectContentError(resp *llm.Response) *ContentErr
 	return nil
 }
 
-// DetectContentErrorInBody returns the first match in a buffered non-streaming
-// JSON response body, or nil. It backs the detection for pass-through responses,
-// where the buffered provider body is delivered instead of the transformed one.
-// Both the OpenAI shape (choices[].message.content) and the Anthropic shape
-// (top-level content) are scanned, because pass-through delivers whichever
-// format the caller requested. Missing fields and malformed bodies simply skip
-// detection.
+// DetectContentErrorInBody scans assistant text in pass-through responses and
+// aggregated streams in OpenAI, Anthropic and Gemini formats.
 func (m *ContentErrorMatcher) DetectContentErrorInBody(body []byte) *ContentErrorMatchError {
 	if m.empty() || len(body) == 0 {
 		return nil
@@ -207,6 +202,25 @@ func (m *ContentErrorMatcher) DetectContentErrorInBody(body []byte) *ContentErro
 	// Anthropic Messages shape: top-level content as text blocks or a plain string.
 	for _, text := range jsonContentTexts(gjson.GetBytes(body, "content")) {
 		if match := m.MatchContent(text); match != nil {
+			return match
+		}
+	}
+
+	return m.detectGeminiContentError(gjson.GetBytes(body, "candidates"))
+}
+
+// Mirror Gemini stream aggregation: join visible text within each candidate.
+func (m *ContentErrorMatcher) detectGeminiContentError(candidates gjson.Result) *ContentErrorMatchError {
+	for _, candidate := range candidates.Array() {
+		var text strings.Builder
+		for _, part := range candidate.Get("content.parts").Array() {
+			value := part.Get("text")
+			if value.Type == gjson.String && part.Get("thought").Type != gjson.True {
+				text.WriteString(value.String())
+			}
+		}
+
+		if match := m.MatchContent(text.String()); match != nil {
 			return match
 		}
 	}
