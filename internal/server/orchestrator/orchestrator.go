@@ -398,13 +398,16 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		// Rate limit tracking middleware for TPM and provider cooldown signals.
 		withRateLimitTracking(outbound, processor.rateLimitTracker),
 
-		// Response pass-through capture middlewares must be last in the outbound list
+		// Response pass-through capture middlewares are registered after every other outbound
+		// middleware except the ones below them, which must rewrite the raw response first,
 		// so they run first in reverse order (before any other OnOutboundRawResponse/OnOutboundRawStream handlers).
 		captureRawProviderResponse(outbound),
 		captureRawProviderStream(outbound),
 		captureResponsesProvider(outbound),
 		// Run first on raw responses (reverse order), before pass-through capture.
 		closeCompletedAnthropicStream(outbound),
+		// Runs before capture so pass-through responses also carry the filled b64_json.
+		fillImageB64JSON(outbound),
 	)
 
 	pipelineOpts = append(pipelineOpts, pipeline.WithMiddlewares(middlewares...))

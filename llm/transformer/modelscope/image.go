@@ -15,6 +15,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xurl"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 const (
@@ -433,59 +434,20 @@ func parseOutputImages(raw []json.RawMessage) ([]llm.ImageData, error) {
 // image tooling only reads data[].b64_json, and ModelScope returns URLs, so the
 // conversion has to happen here rather than being delegated to the client.
 func (t *OutboundTransformer) downloadImageBase64(ctx context.Context, imageURL string) (string, error) {
-	if xurl.IsDataURL(imageURL) {
-		parsed := xurl.ParseDataURL(imageURL)
-		if parsed == nil || !parsed.IsBase64 {
-			return "", fmt.Errorf("invalid image data URL")
-		}
-
-		return parsed.Data, nil
-	}
-
 	downloadCtx, cancel := context.WithTimeout(ctx, defaultImageDownloadTimeout)
 	defer cancel()
 
+	opts := shared.ImageFetchOptions{TrustedHosts: []string{shared.HostOf(t.baseURL)}}
 	if t.httpClient != nil {
-		resp, err := t.httpClient.Do(downloadCtx, &httpclient.Request{
-			Method: http.MethodGet,
-			URL:    imageURL,
-		})
-		if err != nil {
-			return "", fmt.Errorf("failed to download ModelScope output image: %w", err)
-		}
-
-		if len(resp.Body) == 0 {
-			return "", fmt.Errorf("downloaded ModelScope output image is empty")
-		}
-
-		return base64.StdEncoding.EncodeToString(resp.Body), nil
+		opts.Client = t.httpClient.GetNativeClient()
 	}
 
-	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, imageURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create image download request: %w", err)
-	}
-
-	resp, err := http.DefaultClient.Do(req)
+	image, err := shared.FetchImageBase64(downloadCtx, imageURL, opts)
 	if err != nil {
 		return "", fmt.Errorf("failed to download ModelScope output image: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode >= http.StatusBadRequest {
-		return "", fmt.Errorf("failed to download ModelScope output image: HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read ModelScope output image: %w", err)
-	}
-
-	if len(body) == 0 {
-		return "", fmt.Errorf("downloaded ModelScope output image is empty")
-	}
-
-	return base64.StdEncoding.EncodeToString(body), nil
+	return image.Base64, nil
 }
 
 func encodeImageBytesToDataURL(data []byte) string {

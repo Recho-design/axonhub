@@ -2,11 +2,8 @@ package zai
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -16,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xurl"
 	"github.com/looplj/axonhub/llm/transformer"
+	"github.com/looplj/axonhub/llm/transformer/shared"
 )
 
 // buildImageGenerationAPIRequest builds the HTTP request to call the ZAI Image Generation API.
@@ -154,10 +152,16 @@ func transformImageGenerationResponse(ctx context.Context, httpResp *httpclient.
 		Data:    make([]llm.ImageData, 0, len(zaiResp.Data)),
 	}
 
+	// The channel's own image host is operator-configured and may be private.
+	trustedHost := ""
+	if httpResp.Request != nil {
+		trustedHost = shared.HostOf(httpResp.Request.URL)
+	}
+
 	// Convert each image to ImageData
 	for _, img := range zaiResp.Data {
 		// Download image and convert to base64 data URL
-		imageDataURL, err := downloadImageToDataURL(ctx, img.URL)
+		imageDataURL, err := downloadImageToDataURL(ctx, img.URL, trustedHost)
 		if err != nil {
 			return nil, fmt.Errorf("failed to download and convert image: %w", err)
 		}
@@ -179,53 +183,20 @@ func transformImageGenerationResponse(ctx context.Context, httpResp *httpclient.
 }
 
 // downloadImageToDataURL downloads an image from a URL and converts it to a base64 data URL.
-func downloadImageToDataURL(ctx context.Context, imageURL string) (string, error) {
+func downloadImageToDataURL(ctx context.Context, imageURL string, trustedHost string) (string, error) {
 	// Check if it's already a data URL
 	if isDataURL(imageURL) {
 		return imageURL, nil
 	}
 
-	// Download the image
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
-	}
-
-	resp, err := http.DefaultClient.Do(req)
+	image, err := shared.FetchImageBase64(ctx, imageURL, shared.ImageFetchOptions{TrustedHosts: []string{trustedHost}})
 	if err != nil {
 		return "", fmt.Errorf("failed to download image: %w", err)
 	}
 
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			slog.ErrorContext(ctx, "failed to close response body", slog.Any("error", err))
-		}
-	}()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("failed to download image: HTTP %d", resp.StatusCode)
-	}
-
-	// Read the image data
-	imageData, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read image data: %w", err)
-	}
-
-	// Detect image format from Content-Type header
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		// Default to png if content type is not available
-		contentType = "image/png"
-	}
-
-	// Convert to base64 data URL.
 	// Use xurl.BuildDataURL (single exact-size concat) instead of fmt.Sprintf to
 	// avoid the printer's doubling-growth buffer churn on large base64 data.
-	base64Data := base64.StdEncoding.EncodeToString(imageData)
-	dataURL := xurl.BuildDataURL(contentType, base64Data, true)
-
-	return dataURL, nil
+	return xurl.BuildDataURL(image.MediaType, image.Base64, true), nil
 }
 
 // isDataURL checks if the given URL is a data URL.
