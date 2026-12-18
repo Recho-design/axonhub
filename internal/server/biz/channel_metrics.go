@@ -716,11 +716,24 @@ func (svc *ChannelService) RecordPerformance(ctx context.Context, perf *Performa
 		svc.evaluateAutoDisableForFailure(ctx, perf)
 	}
 
-	svc.recordChannelPerformance(ctx, perf)
+	svc.recordPerformanceMetrics(ctx, perf)
 }
 
-// recordChannelPerformance updates the channel-level sliding window.
-func (svc *ChannelService) recordChannelPerformance(ctx context.Context, perf *PerformanceRecord) {
+// RecordRealtimePerformance updates load-balancer metrics without applying the
+// ordinary HTTP path's API-key success rotation or automatic channel disable policy.
+func (svc *ChannelService) RecordRealtimePerformance(ctx context.Context, perf *PerformanceRecord) {
+	if perf == nil || !perf.IsValid() {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error(ctx, "panic in record realtime performance", log.Any("panic", r))
+		}
+	}()
+	svc.recordPerformanceMetrics(ctx, perf)
+}
+
+func (svc *ChannelService) recordPerformanceMetrics(ctx context.Context, perf *PerformanceRecord) {
 	windowSize := svc.performanceWindowSeconds()
 	cm := svc.getOrCreateChannelMetrics(perf.ChannelID, windowSize)
 
@@ -731,13 +744,11 @@ func (svc *ChannelService) recordChannelPerformance(ctx context.Context, perf *P
 	if slot == nil {
 		return
 	}
-
 	if perf.Success {
 		cm.recordSuccess(slot, perf)
 	} else if !perf.Canceled {
 		cm.recordFailure(slot, perf)
 	}
-
 	if log.DebugEnabled(ctx) {
 		keySuffix := ""
 		if len(perf.APIKey) >= 4 {
@@ -745,7 +756,7 @@ func (svc *ChannelService) recordChannelPerformance(ctx context.Context, perf *P
 		}
 		log.Debug(ctx, "recorded performance metrics",
 			log.Int("channel_id", perf.ChannelID),
-			log.String("key_suffix", keySuffix), // Only log last 4 chars for security
+			log.String("key_suffix", keySuffix),
 			log.Bool("success", perf.Success),
 			log.Any("error_code", perf.ResponseStatusCode),
 		)

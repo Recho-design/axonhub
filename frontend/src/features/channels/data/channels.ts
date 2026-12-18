@@ -114,6 +114,7 @@ const CREATE_CHANNEL_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -139,8 +140,11 @@ const CREATE_CHANNEL_MUTATION = `
           replaceDeveloperRoleWithSystem
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
         responseTimeout {
           mode
@@ -176,12 +180,14 @@ const CREATE_CHANNEL_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -224,6 +230,7 @@ const DUPLICATE_CHANNEL_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -249,8 +256,11 @@ const DUPLICATE_CHANNEL_MUTATION = `
           replaceDeveloperRoleWithSystem
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
         responseTimeout {
           mode
@@ -286,12 +296,14 @@ const DUPLICATE_CHANNEL_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -334,6 +346,7 @@ const BULK_CREATE_CHANNELS_MUTATION = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -359,8 +372,11 @@ const BULK_CREATE_CHANNELS_MUTATION = `
           replaceDeveloperRoleWithSystem
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
         responseTimeout {
           mode
@@ -396,12 +412,14 @@ const BULK_CREATE_CHANNELS_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -443,6 +461,7 @@ const CHANNEL_FIELDS_FRAGMENT = `
       tags
       defaultTestModel
       settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
         extraModelPrefix
         modelMappings {
           from
@@ -468,8 +487,11 @@ const CHANNEL_FIELDS_FRAGMENT = `
           replaceDeveloperRoleWithSystem
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
+          maxImages
+          imagePruneBatchSize
         }
         passThroughUserAgent
+        preferResponsesWebSocket
         passThroughBody
         responseTimeout {
           mode
@@ -506,12 +528,14 @@ const CHANNEL_FIELDS_FRAGMENT = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
   }
 `;
@@ -596,12 +620,14 @@ const SAVE_CHANNEL_ENDPOINTS_MUTATION = `
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
     }
   }
@@ -687,14 +713,17 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         endpoints {
           apiFormat
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
           extraModelPrefix
           modelMappings {
             from
@@ -713,8 +742,11 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
             replaceDeveloperRoleWithSystem
             injectEmptyToolPlaceholder
             reasoningEffortMapping { from to }
+            maxImages
+            imagePruneBatchSize
           }
           passThroughUserAgent
+          preferResponsesWebSocket
           passThroughBody
           responseTimeout {
             mode
@@ -938,14 +970,17 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         endpoints {
           apiFormat
           path
           baseURL
           transport
+          handshakeTimeoutMs
         }
         settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
           extraModelPrefix
           modelMappings {
             from
@@ -964,8 +999,11 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
             replaceDeveloperRoleWithSystem
             injectEmptyToolPlaceholder
             reasoningEffortMapping { from to }
+            maxImages
+            imagePruneBatchSize
           }
           passThroughUserAgent
+          preferResponsesWebSocket
           passThroughBody
           responseTimeout {
             mode
@@ -1009,11 +1047,20 @@ const ALL_CHANNEL_SUMMARYS_QUERY = `
       baseURL
       orderingWeight
       tags
+      settings {
+        quotaRoutingMode
+        realtime {
+          enabled
+          protocol
+          baseURL
+        }
+      }
       endpoints {
         apiFormat
         path
         baseURL
         transport
+        handshakeTimeoutMs
       }
       allModelEntries {
         requestModel
@@ -1214,6 +1261,12 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               apiKey
               region
             }
+            vertexServiceAccounts {
+              credentialRef
+              projectID
+              region
+              jsonData
+            }
             gcp {
               region
               projectID
@@ -1227,6 +1280,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
           tags
           defaultTestModel
           settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
             extraModelPrefix
             modelMappings {
               from
@@ -1280,8 +1334,11 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               replaceDeveloperRoleWithSystem
               injectEmptyToolPlaceholder
               reasoningEffortMapping { from to }
+              maxImages
+              imagePruneBatchSize
             }
             passThroughUserAgent
+            preferResponsesWebSocket
             passThroughBody
             responseTimeout {
               mode
@@ -1325,12 +1382,14 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
           endpoints {
             apiFormat
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
           disabledAPIKeys {
             key
@@ -1378,6 +1437,7 @@ const CHANNEL_QUERY_LIST_NODE_BASE_SELECTION = `
 
 const CHANNEL_QUERY_ROUTING_STATUS_SELECTION = `
            settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
              quotaRoutingMode
              syncModelPrices
            }
@@ -1399,6 +1459,7 @@ const CHANNEL_QUERY_TAGS_SELECTION = `
 
 const CHANNEL_QUERY_PROXY_SELECTION = `
           settings {
+        realtime { enabled protocol baseURL path handshakeTimeoutMs clientEventsPerSecond }
             quotaRoutingMode
             syncModelPrices
             proxy {
@@ -1441,12 +1502,14 @@ const CHANNEL_QUERY_ENDPOINTS_SELECTION = `
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
           endpoints {
             apiFormat
             path
             baseURL
             transport
+            handshakeTimeoutMs
           }
 `;
 
@@ -1672,6 +1735,7 @@ export function useCreateChannel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.createSuccess'));
     },
     onError: (error) => {
@@ -1692,6 +1756,7 @@ export function useDuplicateChannel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('common.success.duplicated'));
     },
     onError: (error) => {
@@ -1732,6 +1797,7 @@ export function useBulkCreateChannels() {
     },
     onSuccess: (channels) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.batchCreateSuccess', { count: channels.length }));
     },
   });
@@ -1796,6 +1862,7 @@ export function useUpdateChannel() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
       queryClient.invalidateQueries({ queryKey: ['channel', data.id] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.updateSuccess'));
     },
     onError: (error) => {
@@ -1860,6 +1927,7 @@ export function useUpdateChannelSettings() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
       queryClient.invalidateQueries({ queryKey: ['channel', data.id] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       queryClient.invalidateQueries({ queryKey: ['provider-quotas'] });
     },
     onError: (error) => {
@@ -1870,7 +1938,7 @@ export function useUpdateChannelSettings() {
 
 export interface SaveChannelEndpointsInput {
   channelID: string;
-  endpoints: Array<{ apiFormat: string; path?: string; baseURL?: string; transport?: string }>;
+  endpoints: Array<{ apiFormat: string; path?: string; baseURL?: string; transport?: string; handshakeTimeoutMs?: number | null }>;
 }
 
 export function useSaveChannelEndpoints() {
@@ -1885,6 +1953,7 @@ export function useSaveChannelEndpoints() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       queryClient.invalidateQueries({ queryKey: ['channel', variables.channelID] });
       toast.success(t('channels.messages.updateSuccess'));
     },
@@ -1970,6 +2039,7 @@ export function useUpdateChannelStatus() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       const statusText =
         variables.status === 'enabled'
           ? t('channels.status.enabled')
@@ -2001,6 +2071,7 @@ export function useBulkArchiveChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkArchiveSuccess', { count: variables.length }));
     },
   });
@@ -2023,6 +2094,7 @@ export function useBulkDisableChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkDisableSuccess', { count: variables.length }));
     },
   });
@@ -2045,6 +2117,7 @@ export function useBulkEnableChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkEnableSuccess', { count: variables.length }));
     },
   });
@@ -2067,6 +2140,7 @@ export function useBulkRecoverChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       queryClient.invalidateQueries({ queryKey: ['errorChannelsCount'] });
       toast.success(t('channels.messages.bulkRecoverSuccess', { count: variables.length }));
     },
@@ -2090,6 +2164,7 @@ export function useDeleteChannel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.deleteSuccess'));
     },
   });
@@ -2112,6 +2187,7 @@ export function useBulkDeleteChannels() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.bulkDeleteSuccess', { count: variables.length }));
     },
   });
@@ -2263,6 +2339,7 @@ export function useBulkImportChannels() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
 
       if (data.success) {
         toast.success(
@@ -2463,6 +2540,7 @@ export function useSyncChannelModels() {
           })
         : undefined;
       queryClient.invalidateQueries({ queryKey: ['channels'] });
+      queryClient.invalidateQueries({ queryKey: ['allChannelSummarys'] });
       toast.success(t('channels.messages.syncModelsSuccess'), { description });
     },
   });

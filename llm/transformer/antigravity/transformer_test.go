@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
 )
 
@@ -536,4 +539,72 @@ func TestTransformer_AllowPassThroughBody(t *testing.T) {
 	require.False(t, (&Transformer{}).AllowPassThroughBody(
 		context.Background(), &llm.Request{}, &httpclient.Request{}),
 		"Antigravity wraps the Gemini body in an envelope and must never reuse the raw Gemini body")
+}
+
+func TestNewTransformer_ReusesPersistedOAuthCredentials(t *testing.T) {
+	var tokenRequests atomic.Int32
+	mockRT := &mockRoundTripper{
+		roundTrip: func(req *http.Request) (*http.Response, error) {
+			if req.URL.String() == TokenURL {
+				tokenRequests.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(bytes.NewBufferString(`{
+						"access_token": "newly-minted-token",
+						"token_type": "Bearer",
+						"expires_in": 3600
+					}`)),
+					Header: make(http.Header),
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound}, nil
+		},
+	}
+	httpClient := httpclient.NewHttpClientWithClient(&http.Client{Transport: mockRT})
+
+	t.Run("reuses unexpired persisted access token without refreshing", func(t *testing.T) {
+		tokenRequests.Store(0)
+		var callbackCalls atomic.Int32
+
+		transformer, err := NewTransformer(
+			Config{BaseURL: "https://api.antigravity.dev", APIKey: "refresh-token-1|test-project"},
+			WithHTTPClient(httpClient),
+			WithOAuthCredentials(&oauth.OAuthCredentials{
+				AccessToken:  "persisted-access-token",
+				RefreshToken: "refresh-token-1",
+				ExpiresAt:    time.Now().Add(time.Hour),
+			}),
+			WithOnTokenRefreshed(func(context.Context, *oauth.OAuthCredentials) error {
+				callbackCalls.Add(1)
+				return nil
+			}),
+		)
+		require.NoError(t, err)
+
+		creds, err := transformer.GetTokenProvider().EnsureFresh(context.Background(), 5*time.Minute)
+		require.NoError(t, err)
+		assert.Equal(t, "persisted-access-token", creds.AccessToken)
+		assert.Zero(t, tokenRequests.Load())
+		assert.Zero(t, callbackCalls.Load())
+	})
+
+	t.Run("ignores stale oauth credentials when refresh token changed", func(t *testing.T) {
+		tokenRequests.Store(0)
+
+		transformer, err := NewTransformer(
+			Config{BaseURL: "https://api.antigravity.dev", APIKey: "refresh-token-2|test-project"},
+			WithHTTPClient(httpClient),
+			WithOAuthCredentials(&oauth.OAuthCredentials{
+				AccessToken:  "stale-other-account-token",
+				RefreshToken: "refresh-token-1",
+				ExpiresAt:    time.Now().Add(time.Hour),
+			}),
+		)
+		require.NoError(t, err)
+
+		creds, err := transformer.GetTokenProvider().EnsureFresh(context.Background(), 5*time.Minute)
+		require.NoError(t, err)
+		assert.Equal(t, "newly-minted-token", creds.AccessToken)
+		assert.Equal(t, int32(1), tokenRequests.Load())
+	})
 }

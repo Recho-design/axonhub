@@ -167,6 +167,7 @@ config.schema.json
 .agents/summary
 .agents/notes/
 .agents/specs/
+/.agents/local/
 .factory
 .omo/
 .omc/

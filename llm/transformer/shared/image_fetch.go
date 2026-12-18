@@ -5,7 +5,7 @@
 //   llm/transformer/zai/image.go
 // 注意事项:
 //   URL 来自上游响应，不完全可信：默认拒绝环回、私网、链路本地等地址，重定向的每一跳都会重新校验。
-//   地址校验基于下载前的 DNS 解析，无法防御 DNS rebinding；需要访问内网对象存储时由调用方显式放开。
+//   非私网模式会在拨号时再次校验地址，防止 DNS rebinding；访问内网对象存储需由调用方显式放开。
 //   错误信息只带脱敏后的 scheme://host/path，不能带 query（预签名 URL 的签名在 query 里）。
 
 package shared
@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/internal/pkg/xurl"
 )
 
@@ -52,6 +53,8 @@ type FetchedImage struct {
 // FetchImageBase64 resolves a data URL in place or downloads an http(s) image URL.
 // The response must be 200 and its content must be an image.
 func FetchImageBase64(ctx context.Context, rawURL string, opts ImageFetchOptions) (*FetchedImage, error) {
+	opts.TrustedHosts = nonEmptyTrustedHosts(opts.TrustedHosts)
+
 	if xurl.IsDataURL(rawURL) {
 		parsed := xurl.ParseDataURL(rawURL)
 		if parsed == nil || !parsed.IsBase64 || parsed.Data == "" {
@@ -84,7 +87,10 @@ func FetchImageBase64(ctx context.Context, rawURL string, opts ImageFetchOptions
 }
 
 func downloadImage(ctx context.Context, target *url.URL, opts ImageFetchOptions) ([]byte, string, error) {
-	client := imageFetchClient(opts)
+	client, cleanup := imageFetchClient(opts)
+	if cleanup != nil {
+		defer cleanup()
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
@@ -125,7 +131,9 @@ func downloadImage(ctx context.Context, target *url.URL, opts ImageFetchOptions)
 }
 
 // imageFetchClient copies the caller's client so the redirect policy never leaks into it.
-func imageFetchClient(opts ImageFetchOptions) *http.Client {
+// When private networks are disallowed, it wraps the copied client with SSRF protection
+// and returns a cleanup callback for newly cloned transports.
+func imageFetchClient(opts ImageFetchOptions) (*http.Client, func()) {
 	base := opts.Client
 	if base == nil {
 		base = http.DefaultClient
@@ -148,7 +156,18 @@ func imageFetchClient(opts ImageFetchOptions) *http.Client {
 		return checkImageHost(req.Context(), req.URL, opts)
 	}
 
-	return &client
+	if opts.AllowPrivateNetwork {
+		return &client, nil
+	}
+
+	_, isStdTransport := client.Transport.(*http.Transport)
+	ownsClonedTransport := client.Transport == nil || isStdTransport
+	protected := httpclient.WithSSRFProtection(&client, opts.TrustedHosts...)
+	if !ownsClonedTransport {
+		return protected, nil
+	}
+
+	return protected, protected.CloseIdleConnections
 }
 
 func checkImageHost(ctx context.Context, target *url.URL, opts ImageFetchOptions) error {
@@ -189,13 +208,26 @@ func HostOf(rawURL string) string {
 }
 
 func isTrustedImageHost(host string, trusted []string) bool {
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 	for _, candidate := range trusted {
+		candidate = strings.TrimSuffix(strings.TrimSpace(candidate), ".")
 		if candidate != "" && strings.EqualFold(candidate, host) {
 			return true
 		}
 	}
 
 	return false
+}
+
+func nonEmptyTrustedHosts(hosts []string) []string {
+	filtered := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		if host = strings.TrimSpace(host); host != "" {
+			filtered = append(filtered, host)
+		}
+	}
+
+	return filtered
 }
 
 var carrierGradeNAT = netip.MustParsePrefix("100.64.0.0/10")

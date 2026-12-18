@@ -33,6 +33,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer/gemini"
+	"github.com/looplj/axonhub/llm/transformer/interactions"
 )
 
 type GeminiHandlersParams struct {
@@ -40,6 +41,7 @@ type GeminiHandlersParams struct {
 
 	ChannelService              *biz.ChannelService
 	ModelService                *biz.ModelService
+	VideoService                *biz.VideoService
 	DefaultSelector             *orchestrator.DefaultSelector
 	RequestService              *biz.RequestService
 	SystemService               *biz.SystemService
@@ -60,6 +62,8 @@ type GeminiHandlers struct {
 	ChannelService         *biz.ChannelService
 	ModelService           *biz.ModelService
 	ChatCompletionHandlers *ChatCompletionHandlers
+	InteractionsHandlers   *ChatCompletionHandlers
+	VideoService           interactionVideoService
 }
 
 func NewGeminiHandlers(params GeminiHandlersParams) *GeminiHandlers {
@@ -88,6 +92,25 @@ func NewGeminiHandlers(params GeminiHandlersParams) *GeminiHandlers {
 	chatHandlers.sseHeartbeatFormat = sseHeartbeatOpenAI
 
 	return &GeminiHandlers{
+		// Interactions uses its protocol-specific streaming behavior for now.
+		InteractionsHandlers: NewChatCompletionHandlers(
+			orchestrator.NewChatCompletionOrchestrator(
+				params.ChannelService,
+				params.DefaultSelector,
+				params.RequestService,
+				params.HttpClient,
+				interactions.NewInboundTransformer(),
+				params.SystemService,
+				params.UsageLogService,
+				params.PromptService,
+				params.QuotaService,
+				params.PromptProtectionRuleService,
+				params.LiveStreamRegistry,
+				params.ChannelLimiterManager,
+				params.ProviderQuotaStatusProvider,
+				orchestratorPlugins(params.PluginManager)),
+		),
+		VideoService:           params.VideoService,
 		ChatCompletionHandlers: chatHandlers,
 		ChannelService:         params.ChannelService,
 		ModelService:           params.ModelService,

@@ -245,6 +245,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort low",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "low",
 				Messages: []llm.Message{
 					{
@@ -267,6 +268,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort medium",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "medium",
 				Messages: []llm.Message{
 					{
@@ -289,6 +291,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort high",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "high",
 				Messages: []llm.Message{
 					{
@@ -311,6 +314,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort xhigh maps to high ThinkingLevel",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "xhigh",
 				Messages: []llm.Message{
 					{
@@ -334,6 +338,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort and budget preservation",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningEffort: "medium",
 				ReasoningBudget: lo.ToPtr(int64(12000)),
 				Messages: []llm.Message{
@@ -356,6 +361,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort and budget exceeding max",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningEffort: "high",
 				ReasoningBudget: lo.ToPtr(int64(50000)),
 				Messages: []llm.Message{
@@ -379,6 +385,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning budget priority - budget exceeds max",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningBudget: lo.ToPtr(int64(50000)),
 				Messages: []llm.Message{
 					{
@@ -399,6 +406,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning budget priority - budget overrides effort",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningEffort: "low",                  // Would map to 1024
 				ReasoningBudget: lo.ToPtr(int64(20000)), // Budget should take priority
 				Messages: []llm.Message{
@@ -421,6 +429,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning budget only - no effort",
 			input: &llm.Request{
+				Model:           "gemini-2.5-flash",
 				ReasoningBudget: lo.ToPtr(int64(15000)),
 				Messages: []llm.Message{
 					{
@@ -442,6 +451,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with reasoning effort only - no budget",
 			input: &llm.Request{
+				Model:           "gemini-3.8-flash",
 				ReasoningEffort: "high",
 				Messages: []llm.Message{
 					{
@@ -464,6 +474,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with ExtraBody ThinkingLevel priority",
 			input: &llm.Request{
+				Model: "gemini-3.8-flash",
 				Messages: []llm.Message{
 					{
 						Role: "user",
@@ -486,6 +497,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with ExtraBody minimal mapping to low",
 			input: &llm.Request{
+				Model: "gemini-3.8-flash",
 				Messages: []llm.Message{
 					{
 						Role: "user",
@@ -508,6 +520,7 @@ func TestConvertLLMToGeminiRequest_Basic(t *testing.T) {
 		{
 			name: "request with ExtraBody string budget converts to level",
 			input: &llm.Request{
+				Model: "gemini-3.8-flash",
 				Messages: []llm.Message{
 					{
 						Role: "user",
@@ -2802,128 +2815,6 @@ func TestThinkingBudgetToReasoningEffort(t *testing.T) {
 	}
 }
 
-func TestReasoningEffortToThinkingBudget(t *testing.T) {
-	tests := []struct {
-		effort   string
-		expected int64
-	}{
-		{"low", 1024},
-		{"medium", 8192},
-		{"high", 32768},
-		{"unknown", 8192},
-		{"", 8192},
-	}
-
-	for _, tt := range tests {
-		t.Run("effort_"+tt.effort, func(t *testing.T) {
-			result := reasoningEffortToThinkingBudget(tt.effort)
-			require.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestReasoningEffortToThinkingBudgetWithConfig(t *testing.T) {
-	tests := []struct {
-		name     string
-		effort   string
-		config   *Config
-		expected int64
-	}{
-		{
-			name:     "low effort with no config",
-			effort:   "low",
-			config:   nil,
-			expected: 1024,
-		},
-		{
-			name:     "medium effort with no config",
-			effort:   "medium",
-			config:   nil,
-			expected: 8192,
-		},
-		{
-			name:     "high effort with no config",
-			effort:   "high",
-			config:   nil,
-			expected: 32768,
-		},
-		{
-			name:   "low effort with custom config",
-			effort: "low",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 2000,
-		},
-		{
-			name:   "medium effort with custom config",
-			effort: "medium",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 9000,
-		},
-		{
-			name:   "high effort with custom config",
-			effort: "high",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 35000,
-		},
-		{
-			name:   "unknown effort falls back to default",
-			effort: "unknown",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":    2000,
-					"medium": 9000,
-					"high":   35000,
-				},
-			},
-			expected: 8192, // default medium
-		},
-		{
-			name:   "effort not in config falls back to default",
-			effort: "medium",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{
-					"low":  2000,
-					"high": 35000,
-				},
-			},
-			expected: 8192, // default medium
-		},
-		{
-			name:   "empty config mapping",
-			effort: "high",
-			config: &Config{
-				ReasoningEffortToBudget: map[string]int64{},
-			},
-			expected: 32768, // default high
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := reasoningEffortToThinkingBudgetWithConfig(tt.effort, tt.config)
-			require.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 func TestConvertGeminiRoleToLLMRole(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -3724,7 +3615,7 @@ func TestConvertLLMToGeminiRequest_ImageConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := convertLLMToGeminiRequestWithConfig(tt.input, nil)
+			result := convertLLMToGeminiRequestWithConfig(t.Context(), tt.input, nil)
 			tt.validate(t, result)
 		})
 	}
