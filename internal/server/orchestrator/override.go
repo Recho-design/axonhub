@@ -16,6 +16,9 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/looplj/axonhub/internal/contexts"
+	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm"
@@ -25,6 +28,8 @@ import (
 
 // RenderContext is the context used for rendering override templates.
 type RenderContext struct {
+	APIKeyID   int    `json:"api_key_id"`
+	APIKeyName string `json:"api_key_name"`
 	// RequestModel is the model used in the original request.
 	RequestModel string `json:"request_model"`
 	// Model is the model sent to the LLM service.
@@ -82,21 +87,56 @@ func buildRequestHeaderMap(llmReq *llm.Request) map[string]string {
 	return requestHeaders
 }
 
-func buildRenderContext(llmReq *llm.Request, requestModel string) RenderContext {
+func buildRenderContext(ctx context.Context, outbound *PersistentOutboundTransformer, llmReq *llm.Request, requestModel string) RenderContext {
 	renderCtx := RenderContext{
-		RequestModel:    requestModel,
-		Model:           llmReq.Model,
-		Metadata:        llmReq.Metadata,
-		RequestHeader:   buildRequestHeaderMap(llmReq),
-		ReasoningEffort: llmReq.ReasoningEffort,
+		RequestModel:  requestModel,
+		RequestHeader: buildRequestHeaderMap(llmReq),
 	}
-	if llmReq.PromptCacheKey != nil {
+	if llmReq != nil {
+		renderCtx.Model = llmReq.Model
+		renderCtx.Metadata = llmReq.Metadata
+		renderCtx.ReasoningEffort = llmReq.ReasoningEffort
+	}
+	var currentAPIKey *ent.APIKey
+	if outbound != nil && outbound.state != nil && outbound.state.APIKey != nil {
+		currentAPIKey = outbound.state.APIKey
+	} else if apiKey, ok := contexts.GetAPIKey(ctx); ok && apiKey != nil {
+		currentAPIKey = apiKey
+	}
+	if currentAPIKey != nil && currentAPIKey.Type != apikey.TypeNoauth {
+		renderCtx.APIKeyID = currentAPIKey.ID
+		renderCtx.APIKeyName = currentAPIKey.Name
+	}
+	if llmReq != nil && llmReq.PromptCacheKey != nil {
 		renderCtx.PromptCacheKey = *llmReq.PromptCacheKey
-	} else if llmReq.Compact != nil {
+	} else if llmReq != nil && llmReq.Compact != nil {
 		renderCtx.PromptCacheKey = llmReq.Compact.PromptCacheKey
 	}
 
 	return renderCtx
+}
+
+func overrideConditionData(llmReq *llm.Request, renderCtx RenderContext) map[string]any {
+	data := map[string]any{
+		objects.ConditionFieldAPIKeyID:        renderCtx.APIKeyID,
+		objects.ConditionFieldRequestModel:    renderCtx.RequestModel,
+		objects.ConditionFieldModel:           renderCtx.Model,
+		objects.ConditionFieldReasoningEffort: renderCtx.ReasoningEffort,
+		objects.ConditionFieldStream:          reqStream(llmReq),
+		objects.ConditionFieldRequestFormat:   "",
+		objects.ConditionFieldRequestHeader:   renderCtx.RequestHeader,
+	}
+	if llmReq != nil {
+		data[objects.ConditionFieldRequestFormat] = string(llmReq.APIFormat)
+	}
+	return data
+}
+
+func evaluateOverrideOperationCondition(ctx context.Context, op objects.OverrideOperation, renderCtx RenderContext, data map[string]any) bool {
+	if op.When != nil && !objects.Evaluate(*op.When, data) {
+		return false
+	}
+	return evaluateCondition(ctx, op.Condition, renderCtx)
 }
 
 // renderTemplate renders a Go template string against RenderContext. Returns the original value on error.
@@ -185,7 +225,8 @@ func applyOverrideRequestBody(outbound *PersistentOutboundTransformer) pipeline.
 		}
 
 		llmReq := outbound.state.LlmRequest
-		renderCtx := buildRenderContext(llmReq, outbound.state.OriginalModel)
+		renderCtx := buildRenderContext(ctx, outbound, llmReq, outbound.state.OriginalModel)
+		conditionData := overrideConditionData(llmReq, renderCtx)
 		body := request.Body
 
 		// The outbound body is produced by format transformation, so a field the client
@@ -208,7 +249,7 @@ func applyOverrideRequestBody(outbound *PersistentOutboundTransformer) pipeline.
 
 			var err error
 
-			body, err = applyBodyOperation(ctx, body, op, renderCtx, originalBody)
+			body, err = applyBodyOperation(ctx, body, op, renderCtx, originalBody, conditionData)
 			if err != nil {
 				log.Warn(ctx, "failed to apply override operation",
 					log.String("channel", channel.Name),
@@ -300,8 +341,9 @@ func applyBodyOperation(
 	op objects.OverrideOperation,
 	renderCtx RenderContext,
 	originalBody []byte,
+	conditionData map[string]any,
 ) ([]byte, error) {
-	if !evaluateCondition(ctx, op.Condition, renderCtx) {
+	if !evaluateOverrideOperationCondition(ctx, op, renderCtx, conditionData) {
 		return body, nil
 	}
 
@@ -774,8 +816,9 @@ func applyOverrideOperationToHeaders(
 	headers http.Header,
 	op objects.OverrideOperation,
 	renderCtx RenderContext,
+	conditionData map[string]any,
 ) {
-	if !evaluateCondition(ctx, op.Condition, renderCtx) {
+	if !evaluateOverrideOperationCondition(ctx, op, renderCtx, conditionData) {
 		return
 	}
 
@@ -832,10 +875,11 @@ func applyOverrideRequestHeaders(outbound *PersistentOutboundTransformer) pipeli
 		}
 
 		llmReq := outbound.state.LlmRequest
-		renderCtx := buildRenderContext(llmReq, outbound.state.OriginalModel)
+		renderCtx := buildRenderContext(ctx, outbound, llmReq, outbound.state.OriginalModel)
+		conditionData := overrideConditionData(llmReq, renderCtx)
 
 		for _, op := range overrideHeaders {
-			applyOverrideOperationToHeaders(ctx, request.Headers, op, renderCtx)
+			applyOverrideOperationToHeaders(ctx, request.Headers, op, renderCtx, conditionData)
 		}
 
 		return request, nil

@@ -436,6 +436,38 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
+func TestOverrideConditionOperatorsAndAPIKeyGuard(t *testing.T) {
+	tests := []struct {
+		name     string
+		field    string
+		operator string
+		value    any
+		data     map[string]any
+		want     bool
+	}{
+		{"api key eq", "api_key_id", "eq", 12, map[string]any{"api_key_id": 12}, true},
+		{"api key ne", "api_key_id", "ne", 12, map[string]any{"api_key_id": 13}, true},
+		{"api key in", "api_key_id", "in", []int64{12, 34}, map[string]any{"api_key_id": 34}, true},
+		{"api key not in", "api_key_id", "not_in", []any{int(12), int64(34)}, map[string]any{"api_key_id": 56}, true},
+		{"missing key eq", "api_key_id", "eq", 12, map[string]any{"api_key_id": 0}, false},
+		{"missing key ne", "api_key_id", "ne", 12, map[string]any{"api_key_id": 0}, false},
+		{"missing key in", "api_key_id", "in", []int{12}, map[string]any{"api_key_id": 0}, false},
+		{"missing key not in", "api_key_id", "not_in", []int{12}, map[string]any{"api_key_id": 0}, false},
+		{"contains", "request_model", "contains", "gpt", map[string]any{"request_model": "gpt-4o"}, true},
+		{"not contains", "model", "not_contains", "claude", map[string]any{"model": "gpt-4o"}, true},
+		{"starts with", "model", "start_with", "gpt-", map[string]any{"model": "gpt-4o"}, true},
+		{"ends with", "request_model", "end_with", "4o", map[string]any{"request_model": "gpt-4o"}, true},
+		{"regex", "model", "regex", `^gpt-`, map[string]any{"model": "gpt-4o"}, true},
+		{"not regex", "model", "not_regex", `^claude-`, map[string]any{"model": "gpt-4o"}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			condition := Condition{Type: ConditionTypeCondition, Field: tc.field, Operator: tc.operator, Value: tc.value}
+			require.Equal(t, tc.want, Evaluate(condition, tc.data))
+		})
+	}
+}
+
 func TestConditionUnmarshalJSON(t *testing.T) {
 	t.Run("deserializes integer value as int64", func(t *testing.T) {
 		var condition Condition

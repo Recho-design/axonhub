@@ -119,6 +119,27 @@ const TEMPLATE_FRAGMENT = `
       to
       value
       condition
+      when {
+        type
+        logic
+        field
+        operator
+        value
+        conditions {
+          type
+          logic
+          field
+          operator
+          value
+          conditions {
+            type
+            logic
+            field
+            operator
+            value
+          }
+        }
+      }
       match {
         path
         eq
@@ -133,6 +154,27 @@ const TEMPLATE_FRAGMENT = `
       to
       value
       condition
+      when {
+        type
+        logic
+        field
+        operator
+        value
+        conditions {
+          type
+          logic
+          field
+          operator
+          value
+          conditions {
+            type
+            logic
+            field
+            operator
+            value
+          }
+        }
+      }
       match {
         path
         eq

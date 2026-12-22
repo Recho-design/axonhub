@@ -43,6 +43,7 @@ export function ChannelsTemplateManagerDialog({ open, onOpenChange }: Props) {
   // Bumped when a template is selected or the dialog closes. A create that finishes after that no
   // longer owns the editor. "New template" keeps an already open create form, so it does not bump.
   const editorVersion = useRef(0);
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   const createTemplate = useCreateChannelOverrideTemplate();
   const updateTemplate = useUpdateChannelOverrideTemplate();
@@ -135,7 +136,7 @@ export function ChannelsTemplateManagerDialog({ open, onOpenChange }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='flex h-[85vh] flex-col p-0 sm:max-w-[960px]'>
+      <DialogContent ref={setPortalContainer} className='flex h-[85vh] flex-col p-0 sm:max-w-[1080px]'>
         <DialogHeader className='shrink-0 border-b px-6 py-4 pr-12'>
           <DialogTitle className='flex items-center gap-2'>
             <ClipboardList className='h-5 w-5' />
@@ -260,6 +261,7 @@ export function ChannelsTemplateManagerDialog({ open, onOpenChange }: Props) {
                 isSaving={createTemplate.isPending}
                 submitLabel={t('common.buttons.create')}
                 onSubmit={handleCreate}
+                portalContainer={portalContainer}
               />
             )}
 
@@ -275,6 +277,7 @@ export function ChannelsTemplateManagerDialog({ open, onOpenChange }: Props) {
                 isSaving={updateTemplate.isPending}
                 submitLabel={t('common.buttons.save')}
                 onSubmit={handleUpdate}
+                portalContainer={portalContainer}
               />
             )}
           </div>

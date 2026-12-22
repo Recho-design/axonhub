@@ -858,6 +858,11 @@ func (r *mutationResolver) UnretainThread(ctx context.Context, id objects.GUID) 
 	return true, nil
 }
 
+// ChannelOverrideAPIKeyOptions is the resolver for the channelOverrideAPIKeyOptions field.
+func (r *queryResolver) ChannelOverrideAPIKeyOptions(ctx context.Context, search *string, ids []*objects.GUID, includeArchived *bool, first *int) ([]*ChannelOverrideAPIKeyOption, error) {
+	return resolveChannelOverrideAPIKeyOptions(r, ctx, search, ids, includeArchived, first)
+}
+
 // AllChannelSummarys is the resolver for the allChannelSummarys field.
 func (r *queryResolver) AllChannelSummarys(ctx context.Context, includeArchived *bool) ([]*ent.Channel, error) {
 	statusFilter := []channel.Status{channel.StatusEnabled, channel.StatusDisabled}

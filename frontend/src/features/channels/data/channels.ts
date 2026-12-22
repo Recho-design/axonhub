@@ -1299,6 +1299,27 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               to
               value
               condition
+              when {
+                type
+                logic
+                field
+                operator
+                value
+                conditions {
+                  type
+                  logic
+                  field
+                  operator
+                  value
+                  conditions {
+                    type
+                    logic
+                    field
+                    operator
+                    value
+                  }
+                }
+              }
               match {
                 path
                 eq
@@ -1313,6 +1334,27 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               to
               value
               condition
+              when {
+                type
+                logic
+                field
+                operator
+                value
+                conditions {
+                  type
+                  logic
+                  field
+                  operator
+                  value
+                  conditions {
+                    type
+                    logic
+                    field
+                    operator
+                    value
+                  }
+                }
+              }
               match {
                 path
                 eq

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -6,6 +7,8 @@ import { cn } from '@/lib/utils';
 import { goRegexValidationError } from '@/lib/go-regexp';
 
 export type FilterBuilderFieldType = 'number' | 'string' | 'boolean';
+
+export type FilterBuilderConditionValue = string | number | boolean | number[] | string[];
 
 export type FilterBuilderOperator = {
   label: string;
@@ -21,14 +24,35 @@ export type FilterBuilderSubField = {
   allowCustom?: boolean;
 };
 
+export type FilterBuilderValueRenderContext = {
+  condition: FilterBuilderCondition;
+  field: FilterBuilderField;
+  operator: string;
+  value: FilterBuilderConditionValue | undefined;
+  onChange: (value: FilterBuilderConditionValue) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  ariaLabel: string;
+  invalid?: boolean;
+};
+
 export type FilterBuilderField = {
   label: string;
+  description?: string;
   operators?: FilterBuilderOperator[];
   options?: Array<{ label: string; value: string }>;
+  booleanLabels?: { trueLabel: string; falseLabel: string };
   placeholder?: string;
   type: FilterBuilderFieldType;
   value: string;
   subField?: FilterBuilderSubField;
+  defaultValue?: (operator: string) => FilterBuilderConditionValue;
+  transformValueOnOperatorChange?: (
+    prevValue: FilterBuilderConditionValue | undefined,
+    prevOperator: string | undefined,
+    nextOperator: string
+  ) => FilterBuilderConditionValue;
+  renderValue?: (context: FilterBuilderValueRenderContext) => ReactNode;
 };
 
 export type FilterBuilderCondition = {
@@ -37,7 +61,7 @@ export type FilterBuilderCondition = {
   conditions?: FilterBuilderCondition[];
   field?: string;
   operator?: string;
-  value?: string | number | boolean;
+  value?: FilterBuilderConditionValue;
 };
 
 export type FilterBuilderGroupListValue = {
@@ -49,8 +73,10 @@ type FilterBuilderProps = {
   addGroupLabel?: string;
   className?: string;
   disabled?: boolean;
+  emptyLabel?: string;
   fieldLabel: string;
   fields: FilterBuilderField[];
+  hideGroupHeaderLabel?: boolean;
   logicLabel?: string;
   logicOptions?: Array<{ label: string; value: string }>;
   maxConditionsPerGroup?: number;
@@ -63,6 +89,7 @@ type FilterBuilderProps = {
   groupJoinLabel?: string;
   singleGroup?: boolean;
   invalidRegexLabel?: string;
+  compact?: boolean;
 };
 
 const defaultOperatorsByType: Record<FilterBuilderFieldType, FilterBuilderOperator[]> = {
@@ -134,6 +161,13 @@ function buildConditionField(field: FilterBuilderField, subValue: string): strin
   return field.value;
 }
 
+function getDefaultFieldValue(field: FilterBuilderField, operator: string): FilterBuilderConditionValue {
+  if (field.defaultValue) {
+    return field.defaultValue(operator);
+  }
+  return field.type === 'boolean' ? true : '';
+}
+
 function buildLeafCondition(fields: FilterBuilderField[]): FilterBuilderCondition | null {
   const firstField = fields[0];
   if (!firstField) {
@@ -142,12 +176,13 @@ function buildLeafCondition(fields: FilterBuilderField[]): FilterBuilderConditio
 
   const operators = firstField.operators && firstField.operators.length > 0 ? firstField.operators : defaultOperatorsByType[firstField.type];
   const firstOperator = operators[0];
+  const operatorValue = firstOperator?.value || '';
 
   return {
     type: 'condition',
     field: buildConditionField(firstField, ''),
-    operator: firstOperator?.value || '',
-    value: firstField.type === 'boolean' ? true : '',
+    operator: operatorValue,
+    value: getDefaultFieldValue(firstField, operatorValue),
   };
 }
 
@@ -218,12 +253,15 @@ type GroupEditorProps = {
   addGroupLabel?: string;
   addLabel: string;
   allowNestedGroups: boolean;
+  compact?: boolean;
   depth: number;
   disabled?: boolean;
+  emptyLabel?: string;
   fieldLabel: string;
   fields: FilterBuilderField[];
   group: FilterBuilderCondition;
   groupLabel?: string;
+  hideGroupHeaderLabel?: boolean;
   logicLabel?: string;
   logicOptions?: Array<{ label: string; value: string }>;
   maxConditionsPerGroup: number;
@@ -239,12 +277,15 @@ function GroupEditor({
   addGroupLabel,
   addLabel,
   allowNestedGroups,
+  compact,
   depth,
   disabled,
+  emptyLabel,
   fieldLabel,
   fields,
   group,
   groupLabel,
+  hideGroupHeaderLabel,
   logicLabel,
   logicOptions,
   maxConditionsPerGroup,
@@ -258,6 +299,7 @@ function GroupEditor({
   const conditions = group.conditions || [];
   const selectedLogicLabel =
     logicOptions?.find((option) => option.value === (group.logic || logicOptions[0]?.value))?.label || group.logic || '';
+  const controlHeightClass = compact ? 'h-9' : 'h-10';
 
   const updateConditions = (nextConditions: FilterBuilderCondition[]) => {
     onChange({
@@ -280,9 +322,30 @@ function GroupEditor({
   };
 
   return (
-    <div className='rounded-lg border bg-muted/30 p-3'>
-      <div className='mb-2 flex items-center justify-between gap-2'>
-        <span className='text-xs font-medium text-muted-foreground'>{groupLabel}</span>
+    <div className={cn('rounded-lg border bg-muted/30', compact ? 'p-2.5' : 'p-3')}>
+      <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+        <div className='flex items-center gap-2'>
+          {!hideGroupHeaderLabel && groupLabel ? (
+            <span className='text-xs font-medium text-muted-foreground'>{groupLabel}</span>
+          ) : null}
+          {compact && logicOptions && logicOptions.length > 0 ? (
+            <div className='flex items-center gap-1.5'>
+              {logicLabel ? <span className='text-xs text-muted-foreground'>{logicLabel}</span> : null}
+              <Select value={group.logic || logicOptions[0]?.value} onValueChange={(value) => onChange({ ...group, logic: value })} disabled={disabled}>
+                <SelectTrigger className='h-7 w-[8.5rem] text-xs'>
+                  <SelectValue placeholder={logicLabel} />
+                </SelectTrigger>
+                <SelectContent>
+                  {logicOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
+        </div>
         <div className='flex gap-1'>
           {allowNestedGroups && depth < maxDepth && addGroupLabel ? (
             <Button type='button' variant='ghost' size='sm' onClick={addGroup} disabled={disabled} className='h-7 px-2 text-xs'>
@@ -302,26 +365,28 @@ function GroupEditor({
         </div>
       </div>
 
-      <div className='mb-3 flex items-center gap-2'>
-        {logicLabel ? <span className='text-xs font-medium text-muted-foreground'>{logicLabel}</span> : null}
-        {logicOptions && logicOptions.length > 0 ? (
-          <Select value={group.logic || logicOptions[0]?.value} onValueChange={(value) => onChange({ ...group, logic: value })} disabled={disabled}>
-            <SelectTrigger className='h-8 w-[10rem] text-xs'>
-              <SelectValue placeholder={logicLabel} />
-            </SelectTrigger>
-            <SelectContent>
-              {logicOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : null}
-      </div>
+      {!compact ? (
+        <div className='mb-3 flex items-center gap-2'>
+          {logicLabel ? <span className='text-xs font-medium text-muted-foreground'>{logicLabel}</span> : null}
+          {logicOptions && logicOptions.length > 0 ? (
+            <Select value={group.logic || logicOptions[0]?.value} onValueChange={(value) => onChange({ ...group, logic: value })} disabled={disabled}>
+              <SelectTrigger className='h-8 w-[10rem] text-xs'>
+                <SelectValue placeholder={logicLabel} />
+              </SelectTrigger>
+              <SelectContent>
+                {logicOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+        </div>
+      ) : null}
 
-      <div className='space-y-3'>
-        {conditions.length === 0 ? <div className='text-xs text-muted-foreground'>No conditions</div> : null}
+      <div className={compact ? 'space-y-2' : 'space-y-3'}>
+        {conditions.length === 0 ? <div className='text-xs text-muted-foreground'>{emptyLabel ?? 'No conditions'}</div> : null}
         {conditions.map((condition, index) => {
           const itemKey = `${depth}-${index}-${condition.type}-${condition.field || 'group'}`;
 
@@ -345,12 +410,15 @@ function GroupEditor({
                     addGroupLabel={addGroupLabel}
                     addLabel={addLabel}
                     allowNestedGroups={allowNestedGroups}
+                    compact={compact}
                     depth={depth + 1}
                     disabled={disabled}
+                    emptyLabel={emptyLabel}
                     fieldLabel={fieldLabel}
                     fields={fields}
                     group={normalizeNode(condition, allowNestedGroups, maxDepth)}
                     groupLabel={`Group ${depth + 1}`}
+                    hideGroupHeaderLabel={hideGroupHeaderLabel}
                     logicLabel={logicLabel}
                     logicOptions={logicOptions}
                     maxConditionsPerGroup={maxConditionsPerGroup}
@@ -383,6 +451,7 @@ function GroupEditor({
                 const nextField = getFieldDefinition(fields, fieldValue);
                 const nextOperators =
                   nextField?.operators && nextField.operators.length > 0 ? nextField.operators : defaultOperatorsByType[nextField?.type || 'string'];
+                const nextOperator = nextOperators[0]?.value || '';
 
                 updateConditions(
                   conditions.map((item, itemIndex) =>
@@ -390,8 +459,8 @@ function GroupEditor({
                       ? {
                           type: 'condition',
                           field: buildConditionField(nextField, ''),
-                          operator: nextOperators[0]?.value || '',
-                          value: nextField?.type === 'boolean' ? true : '',
+                          operator: nextOperator,
+                          value: nextField ? getDefaultFieldValue(nextField, nextOperator) : '',
                         }
                       : item
                   )
@@ -399,13 +468,18 @@ function GroupEditor({
               }}
               disabled={disabled}
             >
-              <SelectTrigger aria-label={fieldLabel} className='h-10 w-full min-w-0 text-xs'>
+              <SelectTrigger aria-label={fieldLabel} className={cn(controlHeightClass, 'w-full min-w-0 text-xs')} title={field.description}>
                 <SelectValue placeholder={fieldLabel} />
               </SelectTrigger>
               <SelectContent>
                 {fields.map((item) => (
                   <SelectItem key={item.value} value={item.value}>
-                    {item.label}
+                    <div className='flex flex-col'>
+                      <span>{item.label}</span>
+                      {item.description ? (
+                        <span className='text-muted-foreground text-[11px] font-normal'>{item.description}</span>
+                      ) : null}
+                    </div>
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -427,7 +501,7 @@ function GroupEditor({
                     )
                   )
                 }
-                className='h-10 min-w-0 text-xs'
+                className={cn(controlHeightClass, 'min-w-0 text-xs')}
               />
               {field.subField.suggestions && field.subField.suggestions.length > 0 ? (
                 <datalist id={subListId}>
@@ -447,11 +521,21 @@ function GroupEditor({
             <Select
               value={condition.operator}
               onValueChange={(operator) =>
-                updateConditions(conditions.map((item, itemIndex) => (itemIndex === index ? { ...item, operator } : item)))
+                updateConditions(
+                  conditions.map((item, itemIndex) => {
+                    if (itemIndex !== index) {
+                      return item;
+                    }
+                    const nextValue = field.transformValueOnOperatorChange
+                      ? field.transformValueOnOperatorChange(item.value, item.operator, operator)
+                      : item.value;
+                    return { ...item, operator, value: nextValue };
+                  })
+                )
               }
               disabled={disabled}
             >
-              <SelectTrigger aria-label={operatorLabel} className='h-10 w-full min-w-0 text-xs'>
+              <SelectTrigger aria-label={operatorLabel} className={cn(controlHeightClass, 'w-full min-w-0 text-xs')}>
                 <SelectValue placeholder={operatorLabel} />
               </SelectTrigger>
               <SelectContent>
@@ -469,66 +553,78 @@ function GroupEditor({
             const error = goRegexValidationError(condition.value);
             regexError = error ? invalidRegexLabel || error : null;
           }
-          const valueControl =
-            field.type === 'boolean' ? (
-              <Select
-                value={String(condition.value ?? true)}
-                onValueChange={(nextValue) =>
-                  updateConditions(conditions.map((item, itemIndex) => (itemIndex === index ? { ...item, value: nextValue === 'true' } : item)))
-                }
-                disabled={disabled}
-              >
-                <SelectTrigger aria-label={valueLabel} className='h-10 w-full min-w-0 text-xs'>
-                  <SelectValue placeholder={valueLabel} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='true'>true</SelectItem>
-                  <SelectItem value='false'>false</SelectItem>
-                </SelectContent>
-              </Select>
-            ) : field.options && field.options.length > 0 ? (
-              <Select
-                value={String(condition.value ?? '')}
-                onValueChange={(nextValue) =>
-                  updateConditions(conditions.map((item, itemIndex) => (itemIndex === index ? { ...item, value: nextValue } : item)))
-                }
-                disabled={disabled}
-              >
-                <SelectTrigger aria-label={valueLabel} className='h-10 w-full min-w-0 text-xs'>
-                  <SelectValue placeholder={field.placeholder || valueLabel} />
-                </SelectTrigger>
-                <SelectContent>
-                  {field.options.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : (
-              <Input
-                type={field.type === 'number' ? 'number' : 'text'}
-                min={field.type === 'number' ? 0 : undefined}
-                value={String(condition.value ?? '')}
-                disabled={disabled}
-                aria-label={valueLabel}
-                placeholder={field.placeholder}
-                aria-invalid={Boolean(regexError)}
-                onChange={(e) =>
-                  updateConditions(
-                    conditions.map((item, itemIndex) =>
-                      itemIndex === index
-                        ? {
-                            ...item,
-                            value: field.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value,
-                          }
-                        : item
-                    )
+          const valueControl = field.renderValue ? (
+            field.renderValue({
+              condition,
+              field,
+              operator: condition.operator || '',
+              value: condition.value,
+              onChange: (nextValue) =>
+                updateConditions(conditions.map((item, itemIndex) => (itemIndex === index ? { ...item, value: nextValue } : item))),
+              disabled,
+              placeholder: field.placeholder,
+              ariaLabel: valueLabel,
+              invalid: Boolean(regexError),
+            })
+          ) : field.type === 'boolean' ? (
+            <Select
+              value={String(condition.value ?? true)}
+              onValueChange={(nextValue) =>
+                updateConditions(conditions.map((item, itemIndex) => (itemIndex === index ? { ...item, value: nextValue === 'true' } : item)))
+              }
+              disabled={disabled}
+            >
+              <SelectTrigger aria-label={valueLabel} className={cn(controlHeightClass, 'w-full min-w-0 text-xs')}>
+                <SelectValue placeholder={valueLabel} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='true'>{field.booleanLabels?.trueLabel ?? 'true'}</SelectItem>
+                <SelectItem value='false'>{field.booleanLabels?.falseLabel ?? 'false'}</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : field.options && field.options.length > 0 ? (
+            <Select
+              value={String(condition.value ?? '')}
+              onValueChange={(nextValue) =>
+                updateConditions(conditions.map((item, itemIndex) => (itemIndex === index ? { ...item, value: nextValue } : item)))
+              }
+              disabled={disabled}
+            >
+              <SelectTrigger aria-label={valueLabel} className={cn(controlHeightClass, 'w-full min-w-0 text-xs')}>
+                <SelectValue placeholder={field.placeholder || valueLabel} />
+              </SelectTrigger>
+              <SelectContent>
+                {field.options.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Input
+              type={field.type === 'number' ? 'number' : 'text'}
+              min={field.type === 'number' ? 0 : undefined}
+              value={String(condition.value ?? '')}
+              disabled={disabled}
+              aria-label={valueLabel}
+              placeholder={field.placeholder}
+              aria-invalid={Boolean(regexError)}
+              onChange={(e) =>
+                updateConditions(
+                  conditions.map((item, itemIndex) =>
+                    itemIndex === index
+                      ? {
+                          ...item,
+                          value: field.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value,
+                        }
+                      : item
                   )
-                }
-                className='h-10 min-w-0 text-xs'
-              />
-            );
+                )
+              }
+              className={cn(controlHeightClass, 'min-w-0 text-xs')}
+            />
+          );
           const wrappedValueControl = (
             <div className='flex flex-col min-w-0 w-full'>
               {valueControl}
@@ -544,7 +640,10 @@ function GroupEditor({
               size='icon'
               disabled={disabled}
               onClick={() => updateConditions(conditions.filter((_, itemIndex) => itemIndex !== index))}
-              className='h-10 w-10 justify-self-end text-muted-foreground hover:text-destructive sm:justify-self-auto'
+              className={cn(
+                compact ? 'h-9 w-9' : 'h-10 w-10',
+                'justify-self-end text-muted-foreground hover:text-destructive sm:justify-self-auto'
+              )}
             >
               <IconTrash className='h-4 w-4' />
             </Button>
@@ -553,7 +652,7 @@ function GroupEditor({
           return (
             <div key={itemKey}>
               {index > 0 && selectedLogicLabel ? (
-                <div className='relative mb-3 mt-1'>
+                <div className={compact ? 'relative mb-2 mt-0.5' : 'relative mb-3 mt-1'}>
                   <div className='absolute inset-0 flex items-center' aria-hidden='true'>
                     <div className='w-full border-t border-dashed' />
                   </div>
@@ -584,7 +683,7 @@ function GroupEditor({
                   className={
                     hasSingleOperator
                       ? 'grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(10rem,2.15fr)_2.5rem] sm:items-start'
-                      : 'grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(10rem,1.25fr)_2.5rem] sm:items-start'
+                      : 'grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(10rem,1.4fr)_2.25rem] sm:items-start'
                   }
                 >
                   {fieldSelect}
@@ -605,9 +704,12 @@ export function FilterBuilder({
   addLabel,
   addGroupLabel,
   className,
+  compact = false,
   disabled,
+  emptyLabel,
   fieldLabel,
   fields,
+  hideGroupHeaderLabel = false,
   logicLabel,
   logicOptions,
   maxConditionsPerGroup = 10,
@@ -648,7 +750,7 @@ export function FilterBuilder({
 
       {displayGroups.length === 0 ? (
         <div className='text-muted-foreground rounded-lg border border-dashed bg-muted/20 p-6 text-center text-sm'>
-          No conditions
+          {emptyLabel ?? 'No conditions'}
         </div>
       ) : (
         <div className='space-y-3'>
@@ -670,12 +772,15 @@ export function FilterBuilder({
                 addGroupLabel={addGroupLabel}
                 addLabel={addLabel}
                 allowNestedGroups={allowNestedGroups}
+                compact={compact}
                 depth={1}
                 disabled={disabled}
+                emptyLabel={emptyLabel}
                 fieldLabel={fieldLabel}
                 fields={fields}
                 group={group}
                 groupLabel={`Group ${groupIndex + 1}`}
+                hideGroupHeaderLabel={hideGroupHeaderLabel}
                 logicLabel={logicLabel}
                 logicOptions={logicOptions}
                 maxConditionsPerGroup={maxConditionsPerGroup}

@@ -99,7 +99,7 @@ export type FilterCondition = {
   conditions?: FilterCondition[];
   field?: string;
   operator?: string;
-  value?: string | number | boolean;
+  value?: string | number | boolean | number[] | string[];
 };
 
 export const filterConditionSchema: z.ZodType<FilterCondition> = z.object({

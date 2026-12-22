@@ -71,12 +71,13 @@ type OverrideMatch struct {
 
 // OverrideOperation defines a structured override operation for request body/header manipulation.
 type OverrideOperation struct {
-	Op        string `json:"op"`
-	Path      string `json:"path,omitempty"`
-	From      string `json:"from,omitempty"`
-	To        string `json:"to,omitempty"`
-	Value     string `json:"value,omitempty"`
-	Condition string `json:"condition,omitempty"`
+	Op        string     `json:"op"`
+	Path      string     `json:"path,omitempty"`
+	From      string     `json:"from,omitempty"`
+	To        string     `json:"to,omitempty"`
+	Value     string     `json:"value,omitempty"`
+	Condition string     `json:"condition,omitempty"`
+	When      *Condition `json:"when,omitempty"`
 	// Match identifies array items removed by array_remove.
 	Match *OverrideMatch `json:"match,omitempty"`
 	// Index is the target position for array_insert. Only used by array_insert.

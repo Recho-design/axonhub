@@ -25,6 +25,7 @@ type OverrideOperation {
   to: String
   value: String
   condition: String
+  when: FilterCondition
   match: OverrideMatch
   index: Int
   splat: Boolean
@@ -42,6 +43,7 @@ input OverrideOperationInput {
   to: String
   value: String
   condition: String
+  when: FilterConditionInput
   match: OverrideMatchInput
   index: Int
   splat: Boolean
@@ -1292,6 +1294,7 @@ input CountChannelsByTypeInput {
 }
 
 extend type Query {
+  channelOverrideAPIKeyOptions(search: String, ids: [ID!], includeArchived: Boolean, first: Int): [ChannelOverrideAPIKeyOption!]!
   allChannelSummarys(includeArchived: Boolean): [Channel!]!
   allChannelTags: [String!]!
   countChannelsByType(input: CountChannelsByTypeInput!): [ChannelTypeCount!]!
@@ -1310,4 +1313,12 @@ extend type Query {
   Returns quota usage for profiles that have quota enabled for an API key.
   """
   apiKeyQuotaUsages(apiKeyId: ID!): [APIKeyProfileQuotaUsage!]!
+}
+
+type ChannelOverrideAPIKeyOption {
+  id: ID!
+  name: String!
+  status: APIKeyStatus!
+  projectID: ID!
+  projectName: String!
 }

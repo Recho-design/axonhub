@@ -32,6 +32,16 @@ type Condition struct {
 	Value      any           `json:"value,omitempty"`
 }
 
+const (
+	ConditionFieldAPIKeyID        = "api_key_id"
+	ConditionFieldRequestModel    = "request_model"
+	ConditionFieldModel           = "model"
+	ConditionFieldReasoningEffort = "reasoning_effort"
+	ConditionFieldStream          = "stream"
+	ConditionFieldRequestFormat   = "request_format"
+	ConditionFieldRequestHeader   = "request_header"
+)
+
 func (c *Condition) UnmarshalJSON(data []byte) error {
 	type alias Condition
 
@@ -180,6 +190,17 @@ func nodeToExpr(condition Condition) (string, error) {
 }
 
 func conditionToExpr(condition Condition) (string, error) {
+	expression, err := baseConditionToExpr(condition)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(condition.Field) == ConditionFieldAPIKeyID {
+		return "(api_key_id > 0 && (" + expression + "))", nil
+	}
+	return expression, nil
+}
+
+func baseConditionToExpr(condition Condition) (string, error) {
 	field := strings.TrimSpace(condition.Field)
 	if field == "" {
 		return "", fmt.Errorf("field is required")
@@ -210,16 +231,57 @@ func conditionToExpr(condition Condition) (string, error) {
 	}
 
 	operator := normalizeOperator(condition.Operator)
-	if operator == "" {
-		return "", fmt.Errorf("unsupported operator %q", condition.Operator)
+	if operator != "" {
+		valueExpr, err := literalExpr(condition.Value)
+		if err != nil {
+			return "", err
+		}
+
+		if operator == "not in" {
+			return "!(" + field + " in " + valueExpr + ")", nil
+		}
+		return field + " " + operator + " " + valueExpr, nil
 	}
 
-	valueExpr, err := literalExpr(condition.Value)
+	return stringOperatorToExpr(condition, field)
+}
+
+func stringOperatorToExpr(condition Condition, field string) (string, error) {
+	if field == "promptTokens" || field == ModelAssociationConditionFieldPromptTokens {
+		return "", fmt.Errorf("unsupported operator %q for numeric field %s", condition.Operator, field)
+	}
+	value, ok := condition.Value.(string)
+	if !ok || value == "" {
+		return "", fmt.Errorf("condition value for %s must be a non-empty string", field)
+	}
+
+	valueExpr, err := literalExpr(value)
 	if err != nil {
 		return "", err
 	}
+	access := field
 
-	return field + " " + operator + " " + valueExpr, nil
+	switch strings.ToLower(strings.TrimSpace(condition.Operator)) {
+	case "contains":
+		return access + " contains " + valueExpr, nil
+	case "not_contains":
+		return "!(" + access + " contains " + valueExpr + ")", nil
+	case "start_with":
+		return access + " startsWith " + valueExpr, nil
+	case "end_with":
+		return access + " endsWith " + valueExpr, nil
+	case "regex", "not_regex":
+		if err := xregexp.ValidateSearchRegex(value); err != nil {
+			return "", err
+		}
+		expression := "regexSearch(" + access + ", " + valueExpr + ")"
+		if strings.EqualFold(strings.TrimSpace(condition.Operator), "not_regex") {
+			return "!(" + expression + ")", nil
+		}
+		return expression, nil
+	default:
+		return "", fmt.Errorf("unsupported operator %q", condition.Operator)
+	}
 }
 
 func normalizeOperator(operator string) string {
@@ -236,6 +298,10 @@ func normalizeOperator(operator string) string {
 		return "=="
 	case "ne", "!=", "<>":
 		return "!="
+	case "in":
+		return "in"
+	case "not_in":
+		return "not in"
 	default:
 		return ""
 	}
@@ -342,6 +408,36 @@ func literalExpr(value any) (string, error) {
 		return fmt.Sprintf("%d", v), nil
 	case uint64:
 		return fmt.Sprintf("%d", v), nil
+	case json.Number:
+		return literalExpr(normalizeJSONNumberValue(v))
+	case []int:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			parts[i] = fmt.Sprintf("%d", item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]", nil
+	case []int64:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			parts[i] = fmt.Sprintf("%d", item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]", nil
+	case []string:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			parts[i] = fmt.Sprintf("%q", item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]", nil
+	case []any:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			part, err := literalExpr(item)
+			if err != nil {
+				return "", err
+			}
+			parts[i] = part
+		}
+		return "[" + strings.Join(parts, ", ") + "]", nil
 	case float32:
 		return fmt.Sprintf("%g", v), nil
 	case float64:

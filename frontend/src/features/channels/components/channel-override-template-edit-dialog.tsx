@@ -1,5 +1,6 @@
 // Inline editor for an existing channel override template, opened from the
 // template picker inside the per-channel override dialog.
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ChannelOverrideTemplate, useUpdateChannelOverrideTemplate } from '../data/templates';
@@ -14,6 +15,7 @@ interface Props {
 export function ChannelOverrideTemplateEditDialog({ open, onOpenChange, template }: Props) {
   const { t } = useTranslation();
   const updateTemplate = useUpdateChannelOverrideTemplate();
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   const handleSubmit = async (value: {
     name: string;
@@ -42,7 +44,7 @@ export function ChannelOverrideTemplateEditDialog({ open, onOpenChange, template
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='flex h-[80vh] flex-col p-0 sm:max-w-[760px]'>
+      <DialogContent ref={setPortalContainer} className='flex h-[85vh] flex-col p-0 sm:max-w-[920px]'>
         <DialogHeader className='border-b px-6 py-4'>
           <DialogTitle>{t('channels.templates.dialogs.edit.title')}</DialogTitle>
           <DialogDescription>{t('channels.templates.dialogs.edit.description')}</DialogDescription>
@@ -61,6 +63,7 @@ export function ChannelOverrideTemplateEditDialog({ open, onOpenChange, template
               isSaving={updateTemplate.isPending}
               submitLabel={t('common.buttons.save')}
               onSubmit={handleSubmit}
+              portalContainer={portalContainer}
             />
           )}
         </div>

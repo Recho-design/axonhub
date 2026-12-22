@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xregexp"
 )
 
 // GetBodyOverrideOperations returns the cached override operations for the channel.
@@ -84,7 +85,7 @@ func channelHeaderOverrideOperations(ch *ent.Channel) []objects.OverrideOperatio
 const ClearHeaderDirective = "__AXONHUB_CLEAR__"
 
 // MergeOverrideHeaders merges existing header operations with a template.
-// - For set/delete ops, matching is by Path (case-insensitive). Template overrides existing.
+// - For set/set_if_absent/delete ops, matching is by Path and normalized condition.
 // - For rename/copy ops, they are always appended.
 // - Existing ops not mentioned in the template are preserved.
 func MergeOverrideHeaders(existing, template []objects.OverrideOperation) []objects.OverrideOperation {
@@ -98,8 +99,8 @@ func MergeOverrideHeaders(existing, template []objects.OverrideOperation) []obje
 		}
 
 		_, index, found := lo.FindIndexOf(result, func(item objects.OverrideOperation) bool {
-			return (item.Op == objects.OverrideOpSet || item.Op == objects.OverrideOpDelete) &&
-				strings.EqualFold(item.Path, op.Path)
+			return isReplacingHeaderOverrideOperation(item.Op) &&
+				strings.EqualFold(item.Path, op.Path) && overrideConditionsEqual(item, op)
 		})
 		if !found {
 			result = append(result, op)
@@ -177,6 +178,9 @@ func ValidateOverrideParameters(params string) error {
 // - set/set_if_absent/array_*: cannot target the "stream" field.
 func ValidateBodyOverrideOperations(ops []objects.OverrideOperation) error {
 	for i, op := range ops {
+		if err := validateOverrideWhen(op, i); err != nil {
+			return err
+		}
 		switch op.Op {
 		case objects.OverrideOpSet, objects.OverrideOpSetIfAbsent:
 			if strings.TrimSpace(op.Path) == "" {
@@ -237,6 +241,9 @@ func ValidateBodyOverrideOperations(ops []objects.OverrideOperation) error {
 // - rename/copy: require non-empty From and To.
 func ValidateOverrideHeaders(ops []objects.OverrideOperation) error {
 	for i, op := range ops {
+		if err := validateOverrideWhen(op, i); err != nil {
+			return err
+		}
 		switch op.Op {
 		case objects.OverrideOpSet:
 			if strings.TrimSpace(op.Path) == "" {
@@ -260,6 +267,216 @@ func ValidateOverrideHeaders(ops []objects.OverrideOperation) error {
 	}
 
 	return nil
+}
+
+func validateOverrideWhen(op objects.OverrideOperation, index int) error {
+	if op.When == nil {
+		return nil
+	}
+	if strings.TrimSpace(op.Condition) != "" {
+		return fmt.Errorf("override operation at index %d cannot set both condition and when", index)
+	}
+	if op.When.Type != objects.ConditionTypeGroup {
+		return fmt.Errorf("override operation at index %d when root must be a group", index)
+	}
+	return validateOverrideConditionNode(op.When, 1)
+}
+
+func validateOverrideConditionNode(condition *objects.Condition, groupDepth int) error {
+	if condition.Type == objects.ConditionTypeGroup {
+		if groupDepth > 2 {
+			return fmt.Errorf("override condition nesting must not exceed 2 group levels")
+		}
+		if len(condition.Conditions) == 0 {
+			return fmt.Errorf("override condition group must contain at least one child")
+		}
+		if logic := strings.ToLower(strings.TrimSpace(condition.Logic)); logic != "" && logic != "and" && logic != "or" {
+			return fmt.Errorf("unsupported condition logic %q", condition.Logic)
+		}
+		for i := range condition.Conditions {
+			child := &condition.Conditions[i]
+			depth := groupDepth
+			if child.Type == objects.ConditionTypeGroup {
+				depth++
+			}
+			if err := validateOverrideConditionNode(child, depth); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if condition.Type != objects.ConditionTypeCondition {
+		return fmt.Errorf("unsupported override condition type %q", condition.Type)
+	}
+	return validateOverrideConditionLeaf(condition)
+}
+
+func validateOverrideConditionLeaf(condition *objects.Condition) error {
+	field := strings.TrimSpace(condition.Field)
+	if strings.HasPrefix(field, objects.ModelAssociationConditionFieldRequestHeaderPrefix) {
+		return validateRequestHeaderLeaf(*condition)
+	}
+	switch field {
+	case objects.ConditionFieldAPIKeyID:
+		switch condition.Operator {
+		case "eq", "ne":
+			value, ok := filterValueToInt64(condition.Value)
+			if !ok || value <= 0 {
+				return fmt.Errorf("api_key_id value must be a positive integer")
+			}
+			condition.Value = value
+		case "in", "not_in":
+			values, err := normalizeOverrideAPIKeyIDs(condition.Value)
+			if err != nil {
+				return err
+			}
+			condition.Value = values
+		default:
+			return fmt.Errorf("unsupported condition operator %q for api_key_id", condition.Operator)
+		}
+	case objects.ConditionFieldRequestModel, objects.ConditionFieldModel:
+		if err := validateOverrideStringValue(*condition); err != nil {
+			return err
+		}
+		switch condition.Operator {
+		case "eq", "ne", "contains", "not_contains", "start_with", "end_with":
+		case "regex", "not_regex":
+			if err := xregexp.ValidateSearchRegex(condition.Value.(string)); err != nil {
+				return fmt.Errorf("invalid override condition regex: %w", err)
+			}
+		default:
+			return fmt.Errorf("unsupported condition operator %q for %s", condition.Operator, field)
+		}
+	case objects.ConditionFieldReasoningEffort, objects.ConditionFieldRequestFormat:
+		if err := validateOverrideStringValue(*condition); err != nil {
+			return err
+		}
+		if condition.Operator != "eq" && condition.Operator != "ne" {
+			return fmt.Errorf("unsupported condition operator %q for %s", condition.Operator, field)
+		}
+	case objects.ConditionFieldStream:
+		if condition.Operator != "eq" && condition.Operator != "ne" {
+			return fmt.Errorf("unsupported condition operator %q for %s", condition.Operator, field)
+		}
+		return validateBoolEqualityLeaf(*condition, field)
+	default:
+		return fmt.Errorf("unsupported override condition field %q", field)
+	}
+	return nil
+}
+
+func normalizeOverrideAPIKeyIDs(value any) ([]int64, error) {
+	var values []any
+	switch items := value.(type) {
+	case []any:
+		values = items
+	case []int:
+		for _, item := range items {
+			values = append(values, item)
+		}
+	case []int64:
+		for _, item := range items {
+			values = append(values, item)
+		}
+	}
+	if len(values) == 0 {
+		return nil, fmt.Errorf("api_key_id value must be a non-empty positive integer array")
+	}
+	result := make([]int64, len(values))
+	for i, item := range values {
+		number, ok := filterValueToInt64(item)
+		if !ok || number <= 0 {
+			return nil, fmt.Errorf("api_key_id values must be positive integers")
+		}
+		result[i] = number
+	}
+	return result, nil
+}
+
+func validateOverrideStringValue(condition objects.Condition) error {
+	value, ok := condition.Value.(string)
+	if !ok || strings.TrimSpace(value) == "" {
+		return fmt.Errorf("condition value for %s must be a non-empty string", condition.Field)
+	}
+	return nil
+}
+
+func isReplacingHeaderOverrideOperation(op string) bool {
+	return op == objects.OverrideOpSet || op == objects.OverrideOpSetIfAbsent || op == objects.OverrideOpDelete
+}
+
+func overrideConditionsEqual(left, right objects.OverrideOperation) bool {
+	leftCondition, leftErr := normalizedOverrideCondition(left)
+	rightCondition, rightErr := normalizedOverrideCondition(right)
+	return leftErr == nil && rightErr == nil && leftCondition == rightCondition
+}
+
+func normalizedOverrideCondition(op objects.OverrideOperation) (string, error) {
+	var when *objects.Condition
+	if op.When != nil {
+		copy := normalizeOverrideCondition(*op.When)
+		when = &copy
+	}
+	data, err := json.Marshal(struct {
+		When      *objects.Condition `json:"when"`
+		Condition string             `json:"condition"`
+	}{when, op.Condition})
+	return string(data), err
+}
+
+func normalizeOverrideCondition(condition objects.Condition) objects.Condition {
+	condition.Logic = strings.ToLower(strings.TrimSpace(condition.Logic))
+	condition.Field = strings.TrimSpace(condition.Field)
+	condition.Operator = strings.ToLower(strings.TrimSpace(condition.Operator))
+	condition.Value = normalizeOverrideConditionValue(condition.Value)
+	if condition.Type == objects.ConditionTypeGroup {
+		if condition.Logic == "" {
+			condition.Logic = "and"
+		}
+		children := make([]objects.Condition, len(condition.Conditions))
+		for i, child := range condition.Conditions {
+			children[i] = normalizeOverrideCondition(child)
+		}
+		condition.Conditions = children
+	}
+	if strings.HasPrefix(condition.Field, objects.ModelAssociationConditionFieldRequestHeaderPrefix) {
+		name := strings.TrimSpace(strings.TrimPrefix(condition.Field, objects.ModelAssociationConditionFieldRequestHeaderPrefix))
+		condition.Field = objects.ModelAssociationConditionFieldRequestHeaderPrefix + http.CanonicalHeaderKey(name)
+	}
+	return condition
+}
+
+func normalizeOverrideConditionValue(value any) any {
+	switch number := value.(type) {
+	case json.Number:
+		if parsed, err := number.Int64(); err == nil {
+			return parsed
+		}
+		if parsed, err := number.Float64(); err == nil {
+			return parsed
+		}
+	case int:
+		return int64(number)
+	case int8:
+		return int64(number)
+	case int16:
+		return int64(number)
+	case int32:
+		return int64(number)
+	case []any:
+		result := make([]any, len(number))
+		for i, item := range number {
+			result[i] = normalizeOverrideConditionValue(item)
+		}
+		return result
+	case map[string]any:
+		result := make(map[string]any, len(number))
+		for key, item := range number {
+			result[key] = normalizeOverrideConditionValue(item)
+		}
+		return result
+	}
+	return value
 }
 
 func ValidateOverrideHeaderEntries(headers []objects.HeaderEntry) error {
@@ -322,7 +539,7 @@ func ApplyModelFetchHeaderOverrides(headers http.Header, ops []objects.OverrideO
 	}
 
 	for _, op := range ops {
-		if op.Condition != "" {
+		if op.Condition != "" || op.When != nil {
 			continue
 		}
 

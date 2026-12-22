@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import { useForm, useFieldArray } from 'react-hook-form';
+import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Loader2, Save, ChevronDown, Pencil, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -28,10 +28,12 @@ import {
   isValidBodyOp,
   isValidHeaderOp,
   overrideFormSchema,
+  sanitizeOverrideOperationsForSubmit,
   validateOverrideOperations,
 } from '../utils/override-operations';
 import { ChannelOverrideTemplateEditDialog } from './channel-override-template-edit-dialog';
 import { HeaderOperationRow, OperationRow } from './override-operation-rows';
+import { useOverrideProjectModelSuggestions, useOverrideResolvedAPIKeyMap } from './use-override-condition-context';
 
 
 interface Props {
@@ -135,6 +137,7 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
   const [templateSearchOpen, setTemplateSearchOpen] = useState(false);
   const [templateSearchValue, setTemplateSearchValue] = useState('');
   const debouncedTemplateSearchValue = useDebounce(templateSearchValue, 300);
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   const { data: templatesData } = useChannelOverrideTemplates(
     {
@@ -147,6 +150,8 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
   );
 
   const templates = useMemo(() => templatesData?.edges?.map((edge) => edge.node) || [], [templatesData]);
+  const projectModels = useOverrideProjectModelSuggestions(open);
+  const upstreamModels = useMemo(() => currentRow.supportedModels || [], [currentRow.supportedModels]);
 
   const form = useForm<OverrideFormValues>({
     resolver: zodResolver(overrideFormSchema),
@@ -155,6 +160,10 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
       bodyOverrideOperations: currentRow.settings?.bodyOverrideOperations || [],
     },
   });
+
+  const watchedHeaderOps = useWatch({ control: form.control, name: 'headerOverrideOperations' }) || [];
+  const watchedBodyOps = useWatch({ control: form.control, name: 'bodyOverrideOperations' }) || [];
+  const apiKeyMap = useOverrideResolvedAPIKeyMap(watchedHeaderOps, watchedBodyOps, open);
 
   const {
     fields: headerFields,
@@ -236,8 +245,8 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
     }
 
     try {
-      const validHeaderOps = headerOps.filter(isValidHeaderOp);
-      const validBodyOps = bodyOps.filter(isValidBodyOp);
+      const validHeaderOps = sanitizeOverrideOperationsForSubmit(headerOps.filter(isValidHeaderOp));
+      const validBodyOps = sanitizeOverrideOperationsForSubmit(bodyOps.filter(isValidBodyOp));
       const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
         bodyOverrideOperations: validBodyOps,
         headerOverrideOperations: validHeaderOps,
@@ -290,8 +299,14 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
       const headerOps = form.getValues('headerOverrideOperations') || [];
       const bodyOps = form.getValues('bodyOverrideOperations') || [];
 
-      const validHeaderOps = headerOps.filter(isValidHeaderOp);
-      const validBodyOps = bodyOps.filter(isValidBodyOp);
+      const validationError = validateOverrideOperations(t, headerOps, bodyOps);
+      if (validationError) {
+        toast.error(validationError);
+        return;
+      }
+
+      const validHeaderOps = sanitizeOverrideOperationsForSubmit(headerOps.filter(isValidHeaderOp));
+      const validBodyOps = sanitizeOverrideOperationsForSubmit(bodyOps.filter(isValidBodyOp));
       try {
         await createTemplate.mutateAsync({
           name,
@@ -304,7 +319,7 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
         // Error already handled by mutation
       }
     },
-    [form, createTemplate]
+    [form, createTemplate, t]
   );
 
   const handleDeleteTemplate = useCallback(
@@ -324,7 +339,7 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='h-[85vh] p-0 sm:max-w-[900px]'>
+      <DialogContent ref={setPortalContainer} className='h-[85vh] p-0 sm:max-w-[960px]'>
         <DialogHeader className='flex flex-row items-center justify-between border-b px-6 py-4 pr-12'>
           <div className='space-y-0.5'>
             <DialogTitle data-testid='override-dialog-title'>{t('channels.dialogs.settings.overrides.title')}</DialogTitle>
@@ -449,6 +464,10 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
                         control={form.control}
                         onUpdate={updateHeaderOp}
                         onRemove={removeHeaderOp}
+                        upstreamModels={upstreamModels}
+                        projectModels={projectModels}
+                        apiKeyMap={apiKeyMap}
+                        portalContainer={portalContainer}
                       />
                     ))}
 
@@ -478,6 +497,10 @@ export function ChannelsOverrideDialog({ open, onOpenChange, currentRow }: Props
                         fieldName='bodyOverrideOperations'
                         onUpdate={updateBodyOperation}
                         onRemove={removeBodyOperation}
+                        upstreamModels={upstreamModels}
+                        projectModels={projectModels}
+                        apiKeyMap={apiKeyMap}
+                        portalContainer={portalContainer}
                       />
                     ))}
 

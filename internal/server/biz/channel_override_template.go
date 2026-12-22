@@ -344,40 +344,43 @@ func getBodyOverrideOperations(settings *objects.ChannelSettings) []objects.Over
 }
 
 // MergeOverrideOperations merges existing body operations with template operations.
-// - For set/set_if_absent/delete ops, template paths replace matching existing operations.
+// - Replacing operations match by path and normalized condition; different conditions coexist.
 // - Template operations remain ordered because multiple conditions at the same path are meaningful.
 // - For rename/copy and array_* ops, they are always appended (multiple of the same path are meaningful).
 // - Existing ops not mentioned in the template are preserved.
 func MergeOverrideOperations(existing, template []objects.OverrideOperation) []objects.OverrideOperation {
 	result := make([]objects.OverrideOperation, 0, len(existing)+len(template))
-	templateOpsByPath := make(map[string][]objects.OverrideOperation, len(template))
-	for _, op := range template {
-		if isReplacingBodyOverrideOperation(op.Op) {
-			templateOpsByPath[op.Path] = append(templateOpsByPath[op.Path], op)
-		}
-	}
-
-	emittedTemplatePaths := make(map[string]struct{}, len(templateOpsByPath))
+	usedTemplate := make([]bool, len(template))
+	emittedConditions := make(map[string]struct{})
 	for _, op := range existing {
 		if isReplacingBodyOverrideOperation(op.Op) {
-			if replacements, ok := templateOpsByPath[op.Path]; ok {
-				if _, emitted := emittedTemplatePaths[op.Path]; !emitted {
-					result = append(result, replacements...)
-					emittedTemplatePaths[op.Path] = struct{}{}
+			conditionKey, conditionErr := normalizedOverrideCondition(op)
+			groupKey := op.Path + "\x00" + conditionKey
+			if conditionErr == nil {
+				if _, emitted := emittedConditions[groupKey]; emitted {
+					continue
 				}
-				continue
+				matched := false
+				for i, replacement := range template {
+					if isReplacingBodyOverrideOperation(replacement.Op) && replacement.Path == op.Path && overrideConditionsEqual(op, replacement) {
+						result = append(result, replacement)
+						usedTemplate[i] = true
+						matched = true
+					}
+				}
+				if matched {
+					emittedConditions[groupKey] = struct{}{}
+					continue
+				}
 			}
 		}
 		result = append(result, op)
 	}
 
-	for _, op := range template {
-		if isReplacingBodyOverrideOperation(op.Op) {
-			if _, emitted := emittedTemplatePaths[op.Path]; emitted {
-				continue
-			}
+	for i, op := range template {
+		if !usedTemplate[i] {
+			result = append(result, op)
 		}
-		result = append(result, op)
 	}
 
 	return result

@@ -241,6 +241,27 @@ export const headerEntrySchema = z.object({
 export type HeaderEntry = z.infer<typeof headerEntrySchema>;
 
 // Override Operation
+export type OverrideFilterCondition = {
+  type: 'condition' | 'group';
+  logic?: string;
+  conditions?: OverrideFilterCondition[];
+  field?: string;
+  operator?: string;
+  value?: any;
+};
+
+export const overrideFilterConditionSchema: z.ZodType<OverrideFilterCondition> = z.object({
+  type: z.enum(['condition', 'group']).default('condition'),
+  logic: z.string().nullish().transform((v) => v ?? undefined),
+  conditions: z
+    .array(z.lazy(() => overrideFilterConditionSchema))
+    .nullish()
+    .transform((v) => v ?? undefined),
+  field: z.string().nullish().transform((v) => v ?? undefined),
+  operator: z.string().nullish().transform((v) => v ?? undefined),
+  value: z.any().optional(),
+});
+
 export const overrideMatchSchema = z.object({
   path: z.string().trim().min(1),
   eq: z.string().trim().min(1),
@@ -254,6 +275,7 @@ export const overrideOperationSchema = z.object({
   to: z.string().optional(),
   value: z.any().optional(),
   condition: z.string().optional(),
+  when: overrideFilterConditionSchema.nullish(),
   match: overrideMatchSchema.nullish(),
   index: z.number().int().nullish(),
   splat: z.boolean().nullish(),

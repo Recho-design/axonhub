@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,12 @@ func TestMergeOverrideHeaders(t *testing.T) {
 				setOp("authorization", "Bearer token2"),
 				setOp("Content-Type", "application/json"),
 			},
+		},
+		{
+			name:     "preserve set operation with different API key condition",
+			existing: []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "Authorization", Value: "key-a", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 12}}}}},
+			template: []objects.OverrideOperation{setOp("authorization", "default")},
+			expected: []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "Authorization", Value: "key-a", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 12}}}}, setOp("authorization", "default")},
 		},
 		{
 			name: "delete op replaces existing set with same path",
@@ -210,6 +217,12 @@ func TestMergeOverrideOperations(t *testing.T) {
 			},
 		},
 		{
+			name:     "different key conditions coexist when applying template",
+			existing: []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "temperature", Value: "0.4", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 12}}}}},
+			template: []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "temperature", Value: "0.8", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 34}}}}},
+			expected: []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "temperature", Value: "0.4", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 12}}}}, {Op: objects.OverrideOpSet, Path: "temperature", Value: "0.8", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 34}}}}},
+		},
+		{
 			name:     "template preserves conditional scalar operations at the same path",
 			existing: nil,
 			template: []objects.OverrideOperation{
@@ -244,6 +257,25 @@ func TestMergeOverrideOperations(t *testing.T) {
 			require.Equal(t, tt.expected, MergeOverrideOperations(tt.existing, tt.template))
 		})
 	}
+}
+
+func TestOverrideConditionValidation(t *testing.T) {
+	valid := &objects.Condition{Type: objects.ConditionTypeGroup, Logic: "and", Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "in", Value: []any{float64(12), int64(34)}}}}
+	require.NoError(t, ValidateBodyOverrideOperations([]objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "temperature", Value: "0.6", When: valid}}))
+	whenAndLegacy := []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "temperature", Condition: "true", When: valid}}
+	require.ErrorContains(t, ValidateBodyOverrideOperations(whenAndLegacy), "both condition and when")
+	badHeader := &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "request_header.Authorization", Operator: "eq", Value: "secret"}}}
+	require.ErrorContains(t, ValidateOverrideHeaders([]objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "X-Test", When: badHeader}}), "sensitive")
+}
+
+func TestApplyModelFetchHeaderOverridesSkipsWhen(t *testing.T) {
+	headers := http.Header{}
+	ApplyModelFetchHeaderOverrides(headers, []objects.OverrideOperation{
+		{Op: objects.OverrideOpSet, Path: "X-Conditional", Value: "hidden", When: &objects.Condition{Type: objects.ConditionTypeGroup, Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: "api_key_id", Operator: "eq", Value: 12}}}},
+		{Op: objects.OverrideOpSet, Path: "X-Unconditional", Value: "visible"},
+	})
+	require.Empty(t, headers.Get("X-Conditional"))
+	require.Equal(t, "visible", headers.Get("X-Unconditional"))
 }
 
 func TestMergeOverrideParameters(t *testing.T) {

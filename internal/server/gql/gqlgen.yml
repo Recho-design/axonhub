@@ -705,6 +705,9 @@ models:
   OverrideMatchInput:
     model:
       - github.com/looplj/axonhub/internal/objects.OverrideMatch
+  ChannelOverrideAPIKeyOption:
+    model:
+      - github.com/looplj/axonhub/internal/server/gql.ChannelOverrideAPIKeyOption
   TierCost:
     model:
       - github.com/looplj/axonhub/internal/objects.TierCost

@@ -555,6 +555,14 @@ type ComplexityRoot struct {
 		Node   func(childComplexity int) int
 	}
 
+	ChannelOverrideAPIKeyOption struct {
+		ID          func(childComplexity int) int
+		Name        func(childComplexity int) int
+		ProjectID   func(childComplexity int) int
+		ProjectName func(childComplexity int) int
+		Status      func(childComplexity int) int
+	}
+
 	ChannelOverrideTemplate struct {
 		BodyOverrideOperations   func(childComplexity int) int
 		CreatedAt                func(childComplexity int) int
@@ -1371,6 +1379,7 @@ type ComplexityRoot struct {
 		Splat     func(childComplexity int) int
 		To        func(childComplexity int) int
 		Value     func(childComplexity int) int
+		When      func(childComplexity int) int
 	}
 
 	OverrideWhen struct {
@@ -1760,6 +1769,7 @@ type ComplexityRoot struct {
 		BrandSettings                   func(childComplexity int) int
 		CatalogImportPreview            func(childComplexity int, scope biz.CatalogImportScope) int
 		CatalogSettings                 func(childComplexity int) int
+		ChannelOverrideAPIKeyOptions    func(childComplexity int, search *string, ids []*objects.GUID, includeArchived *bool, first *int) int
 		ChannelOverrideTemplates        func(childComplexity int, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.ChannelOverrideTemplateOrder, where *ent.ChannelOverrideTemplateWhereInput) int
 		ChannelPerformanceStats         func(childComplexity int) int
 		ChannelProbeData                func(childComplexity int, input biz.GetChannelProbeDataInput) int
@@ -2813,6 +2823,7 @@ type QueryResolver interface {
 	Traces(ctx context.Context, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.TraceOrder, where *ent.TraceWhereInput) (*ent.TraceConnection, error)
 	UsageLogs(ctx context.Context, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.UsageLogOrder, where *ent.UsageLogWhereInput) (*ent.UsageLogConnection, error)
 	Users(ctx context.Context, after *entgql.Cursor[int], first *int, before *entgql.Cursor[int], last *int, orderBy *ent.UserOrder, where *ent.UserWhereInput) (*ent.UserConnection, error)
+	ChannelOverrideAPIKeyOptions(ctx context.Context, search *string, ids []*objects.GUID, includeArchived *bool, first *int) ([]*ChannelOverrideAPIKeyOption, error)
 	AllChannelSummarys(ctx context.Context, includeArchived *bool) ([]*ent.Channel, error)
 	AllChannelTags(ctx context.Context) ([]string, error)
 	CountChannelsByType(ctx context.Context, input CountChannelsByTypeInput) ([]*ChannelTypeCount, error)
@@ -4771,6 +4782,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelModelPriceVersionEdge.Node(childComplexity), true
+
+	case "ChannelOverrideAPIKeyOption.id":
+		if e.complexity.ChannelOverrideAPIKeyOption.ID == nil {
+			break
+		}
+
+		return e.complexity.ChannelOverrideAPIKeyOption.ID(childComplexity), true
+	case "ChannelOverrideAPIKeyOption.name":
+		if e.complexity.ChannelOverrideAPIKeyOption.Name == nil {
+			break
+		}
+
+		return e.complexity.ChannelOverrideAPIKeyOption.Name(childComplexity), true
+	case "ChannelOverrideAPIKeyOption.projectID":
+		if e.complexity.ChannelOverrideAPIKeyOption.ProjectID == nil {
+			break
+		}
+
+		return e.complexity.ChannelOverrideAPIKeyOption.ProjectID(childComplexity), true
+	case "ChannelOverrideAPIKeyOption.projectName":
+		if e.complexity.ChannelOverrideAPIKeyOption.ProjectName == nil {
+			break
+		}
+
+		return e.complexity.ChannelOverrideAPIKeyOption.ProjectName(childComplexity), true
+	case "ChannelOverrideAPIKeyOption.status":
+		if e.complexity.ChannelOverrideAPIKeyOption.Status == nil {
+			break
+		}
+
+		return e.complexity.ChannelOverrideAPIKeyOption.Status(childComplexity), true
 
 	case "ChannelOverrideTemplate.bodyOverrideOperations":
 		if e.complexity.ChannelOverrideTemplate.BodyOverrideOperations == nil {
@@ -8811,6 +8853,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.OverrideOperation.Value(childComplexity), true
+	case "OverrideOperation.when":
+		if e.complexity.OverrideOperation.When == nil {
+			break
+		}
+
+		return e.complexity.OverrideOperation.When(childComplexity), true
 
 	case "OverrideWhen.dailyTime":
 		if e.complexity.OverrideWhen.DailyTime == nil {
@@ -10373,6 +10421,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.CatalogSettings(childComplexity), true
+	case "Query.channelOverrideAPIKeyOptions":
+		if e.complexity.Query.ChannelOverrideAPIKeyOptions == nil {
+			break
+		}
+
+		args, err := ec.field_Query_channelOverrideAPIKeyOptions_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.ChannelOverrideAPIKeyOptions(childComplexity, args["search"].(*string), args["ids"].([]*objects.GUID), args["includeArchived"].(*bool), args["first"].(*int)), true
 	case "Query.channelOverrideTemplates":
 		if e.complexity.Query.ChannelOverrideTemplates == nil {
 			break
@@ -16888,6 +16947,32 @@ func (ec *executionContext) field_Query_catalogImportPreview_args(ctx context.Co
 		return nil, err
 	}
 	args["scope"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_channelOverrideAPIKeyOptions_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "search", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["search"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "ids", ec.unmarshalOID2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUIDᚄ)
+	if err != nil {
+		return nil, err
+	}
+	args["ids"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "includeArchived", ec.unmarshalOBoolean2ᚖbool)
+	if err != nil {
+		return nil, err
+	}
+	args["includeArchived"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "first", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["first"] = arg3
 	return args, nil
 }
 
@@ -27651,6 +27736,151 @@ func (ec *executionContext) fieldContext_ChannelModelPriceVersionEdge_cursor(_ c
 	return fc, nil
 }
 
+func (ec *executionContext) _ChannelOverrideAPIKeyOption_id(ctx context.Context, field graphql.CollectedField, obj *ChannelOverrideAPIKeyOption) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelOverrideAPIKeyOption_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelOverrideAPIKeyOption_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelOverrideAPIKeyOption",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelOverrideAPIKeyOption_name(ctx context.Context, field graphql.CollectedField, obj *ChannelOverrideAPIKeyOption) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelOverrideAPIKeyOption_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelOverrideAPIKeyOption_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelOverrideAPIKeyOption",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelOverrideAPIKeyOption_status(ctx context.Context, field graphql.CollectedField, obj *ChannelOverrideAPIKeyOption) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelOverrideAPIKeyOption_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNAPIKeyStatus2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚋapikeyᚐStatus,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelOverrideAPIKeyOption_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelOverrideAPIKeyOption",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type APIKeyStatus does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelOverrideAPIKeyOption_projectID(ctx context.Context, field graphql.CollectedField, obj *ChannelOverrideAPIKeyOption) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelOverrideAPIKeyOption_projectID,
+		func(ctx context.Context) (any, error) {
+			return obj.ProjectID, nil
+		},
+		nil,
+		ec.marshalNID2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelOverrideAPIKeyOption_projectID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelOverrideAPIKeyOption",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelOverrideAPIKeyOption_projectName(ctx context.Context, field graphql.CollectedField, obj *ChannelOverrideAPIKeyOption) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelOverrideAPIKeyOption_projectName,
+		func(ctx context.Context) (any, error) {
+			return obj.ProjectName, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelOverrideAPIKeyOption_projectName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelOverrideAPIKeyOption",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChannelOverrideTemplate_id(ctx context.Context, field graphql.CollectedField, obj *ent.ChannelOverrideTemplate) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -27925,6 +28155,8 @@ func (ec *executionContext) fieldContext_ChannelOverrideTemplate_headerOverrideO
 				return ec.fieldContext_OverrideOperation_value(ctx, field)
 			case "condition":
 				return ec.fieldContext_OverrideOperation_condition(ctx, field)
+			case "when":
+				return ec.fieldContext_OverrideOperation_when(ctx, field)
 			case "match":
 				return ec.fieldContext_OverrideOperation_match(ctx, field)
 			case "index":
@@ -27974,6 +28206,8 @@ func (ec *executionContext) fieldContext_ChannelOverrideTemplate_bodyOverrideOpe
 				return ec.fieldContext_OverrideOperation_value(ctx, field)
 			case "condition":
 				return ec.fieldContext_OverrideOperation_condition(ctx, field)
+			case "when":
+				return ec.fieldContext_OverrideOperation_when(ctx, field)
 			case "match":
 				return ec.fieldContext_OverrideOperation_match(ctx, field)
 			case "index":
@@ -30150,6 +30384,8 @@ func (ec *executionContext) fieldContext_ChannelSettings_headerOverrideOperation
 				return ec.fieldContext_OverrideOperation_value(ctx, field)
 			case "condition":
 				return ec.fieldContext_OverrideOperation_condition(ctx, field)
+			case "when":
+				return ec.fieldContext_OverrideOperation_when(ctx, field)
 			case "match":
 				return ec.fieldContext_OverrideOperation_match(ctx, field)
 			case "index":
@@ -30199,6 +30435,8 @@ func (ec *executionContext) fieldContext_ChannelSettings_bodyOverrideOperations(
 				return ec.fieldContext_OverrideOperation_value(ctx, field)
 			case "condition":
 				return ec.fieldContext_OverrideOperation_condition(ctx, field)
+			case "when":
+				return ec.fieldContext_OverrideOperation_when(ctx, field)
 			case "match":
 				return ec.fieldContext_OverrideOperation_match(ctx, field)
 			case "index":
@@ -47702,6 +47940,49 @@ func (ec *executionContext) fieldContext_OverrideOperation_condition(_ context.C
 	return fc, nil
 }
 
+func (ec *executionContext) _OverrideOperation_when(ctx context.Context, field graphql.CollectedField, obj *objects.OverrideOperation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_OverrideOperation_when,
+		func(ctx context.Context) (any, error) {
+			return obj.When, nil
+		},
+		nil,
+		ec.marshalOFilterCondition2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCondition,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_OverrideOperation_when(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OverrideOperation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "type":
+				return ec.fieldContext_FilterCondition_type(ctx, field)
+			case "logic":
+				return ec.fieldContext_FilterCondition_logic(ctx, field)
+			case "conditions":
+				return ec.fieldContext_FilterCondition_conditions(ctx, field)
+			case "field":
+				return ec.fieldContext_FilterCondition_field(ctx, field)
+			case "operator":
+				return ec.fieldContext_FilterCondition_operator(ctx, field)
+			case "value":
+				return ec.fieldContext_FilterCondition_value(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type FilterCondition", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _OverrideOperation_match(ctx context.Context, field graphql.CollectedField, obj *objects.OverrideOperation) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -55770,6 +56051,59 @@ func (ec *executionContext) fieldContext_Query_users(ctx context.Context, field 
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_users_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_channelOverrideAPIKeyOptions(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_channelOverrideAPIKeyOptions,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Query().ChannelOverrideAPIKeyOptions(ctx, fc.Args["search"].(*string), fc.Args["ids"].([]*objects.GUID), fc.Args["includeArchived"].(*bool), fc.Args["first"].(*int))
+		},
+		nil,
+		ec.marshalNChannelOverrideAPIKeyOption2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐChannelOverrideAPIKeyOptionᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_channelOverrideAPIKeyOptions(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_ChannelOverrideAPIKeyOption_id(ctx, field)
+			case "name":
+				return ec.fieldContext_ChannelOverrideAPIKeyOption_name(ctx, field)
+			case "status":
+				return ec.fieldContext_ChannelOverrideAPIKeyOption_status(ctx, field)
+			case "projectID":
+				return ec.fieldContext_ChannelOverrideAPIKeyOption_projectID(ctx, field)
+			case "projectName":
+				return ec.fieldContext_ChannelOverrideAPIKeyOption_projectName(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ChannelOverrideAPIKeyOption", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_channelOverrideAPIKeyOptions_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -87848,7 +88182,7 @@ func (ec *executionContext) unmarshalInputOverrideOperationInput(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"op", "path", "from", "to", "value", "condition", "match", "index", "splat"}
+	fieldsInOrder := [...]string{"op", "path", "from", "to", "value", "condition", "when", "match", "index", "splat"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -87897,6 +88231,13 @@ func (ec *executionContext) unmarshalInputOverrideOperationInput(ctx context.Con
 				return it, err
 			}
 			it.Condition = data
+		case "when":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("when"))
+			data, err := ec.unmarshalOFilterConditionInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐCondition(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.When = data
 		case "match":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("match"))
 			data, err := ec.unmarshalOOverrideMatchInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐOverrideMatch(ctx, v)
@@ -107637,6 +107978,65 @@ func (ec *executionContext) _ChannelModelPriceVersionEdge(ctx context.Context, s
 	return out
 }
 
+var channelOverrideAPIKeyOptionImplementors = []string{"ChannelOverrideAPIKeyOption"}
+
+func (ec *executionContext) _ChannelOverrideAPIKeyOption(ctx context.Context, sel ast.SelectionSet, obj *ChannelOverrideAPIKeyOption) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, channelOverrideAPIKeyOptionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ChannelOverrideAPIKeyOption")
+		case "id":
+			out.Values[i] = ec._ChannelOverrideAPIKeyOption_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._ChannelOverrideAPIKeyOption_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._ChannelOverrideAPIKeyOption_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "projectID":
+			out.Values[i] = ec._ChannelOverrideAPIKeyOption_projectID(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "projectName":
+			out.Values[i] = ec._ChannelOverrideAPIKeyOption_projectName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var channelOverrideTemplateImplementors = []string{"ChannelOverrideTemplate", "Node"}
 
 func (ec *executionContext) _ChannelOverrideTemplate(ctx context.Context, sel ast.SelectionSet, obj *ent.ChannelOverrideTemplate) graphql.Marshaler {
@@ -114130,6 +114530,8 @@ func (ec *executionContext) _OverrideOperation(ctx context.Context, sel ast.Sele
 			out.Values[i] = ec._OverrideOperation_value(ctx, field, obj)
 		case "condition":
 			out.Values[i] = ec._OverrideOperation_condition(ctx, field, obj)
+		case "when":
+			out.Values[i] = ec._OverrideOperation_when(ctx, field, obj)
 		case "match":
 			out.Values[i] = ec._OverrideOperation_match(ctx, field, obj)
 		case "index":
@@ -117794,6 +118196,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_users(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "channelOverrideAPIKeyOptions":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_channelOverrideAPIKeyOptions(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -128906,6 +129330,60 @@ func (ec *executionContext) unmarshalNChannelOrderingItem2ᚕᚖgithubᚗcomᚋl
 func (ec *executionContext) unmarshalNChannelOrderingItem2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelOrderingItem(ctx context.Context, v any) (*biz.ChannelOrderingItem, error) {
 	res, err := ec.unmarshalInputChannelOrderingItem(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNChannelOverrideAPIKeyOption2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐChannelOverrideAPIKeyOptionᚄ(ctx context.Context, sel ast.SelectionSet, v []*ChannelOverrideAPIKeyOption) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNChannelOverrideAPIKeyOption2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐChannelOverrideAPIKeyOption(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNChannelOverrideAPIKeyOption2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐChannelOverrideAPIKeyOption(ctx context.Context, sel ast.SelectionSet, v *ChannelOverrideAPIKeyOption) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ChannelOverrideAPIKeyOption(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNChannelOverrideTemplate2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐChannelOverrideTemplate(ctx context.Context, sel ast.SelectionSet, v ent.ChannelOverrideTemplate) graphql.Marshaler {

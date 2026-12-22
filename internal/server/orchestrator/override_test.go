@@ -116,6 +116,36 @@ func TestOverrideParametersWithMappedRequestModel(t *testing.T) {
 	require.Equal(t, "priority", gjson.GetBytes(processedRequest.Body, "service_tier").String())
 }
 
+func TestOverrideOperationsWhenAPIKeyMatches(t *testing.T) {
+	ctx := context.Background()
+	condition := func(id int) *objects.Condition {
+		return &objects.Condition{Type: objects.ConditionTypeGroup, Logic: "and", Conditions: []objects.Condition{{Type: objects.ConditionTypeCondition, Field: objects.ConditionFieldAPIKeyID, Operator: "eq", Value: id}}}
+	}
+	channel := &biz.Channel{Channel: &ent.Channel{ID: 1, Name: "api-key-conditional", Settings: &objects.ChannelSettings{
+		BodyOverrideOperations:   []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "temperature", Value: "0.7", When: condition(12)}},
+		HeaderOverrideOperations: []objects.OverrideOperation{{Op: objects.OverrideOpSet, Path: "X-Key-Rule", Value: "matched", When: condition(12)}},
+	}}, Outbound: &mockTransformer{}}
+	outbound := &PersistentOutboundTransformer{wrapped: &mockTransformer{}, state: &PersistenceState{
+		APIKey:           &ent.APIKey{ID: 12, Name: "selected-key", Key: "never-in-render-context"},
+		CurrentCandidate: &ChannelModelsCandidate{Channel: channel},
+		LlmRequest:       &llm.Request{Model: "upstream-model"}, OriginalModel: "client-model",
+	}}
+	bodyRequest, err := applyOverrideRequestBody(outbound).OnOutboundRawRequest(ctx, &httpclient.Request{Body: []byte(`{}`)})
+	require.NoError(t, err)
+	require.Equal(t, "0.7", gjson.GetBytes(bodyRequest.Body, "temperature").String())
+	headerRequest, err := applyOverrideRequestHeaders(outbound).OnOutboundRawRequest(ctx, &httpclient.Request{Headers: make(http.Header)})
+	require.NoError(t, err)
+	require.Equal(t, "matched", headerRequest.Headers.Get("X-Key-Rule"))
+
+	outbound.state.APIKey.ID = 34
+	bodyRequest, err = applyOverrideRequestBody(outbound).OnOutboundRawRequest(ctx, &httpclient.Request{Body: []byte(`{}`)})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(bodyRequest.Body, "temperature").Exists())
+	headerRequest, err = applyOverrideRequestHeaders(outbound).OnOutboundRawRequest(ctx, &httpclient.Request{Headers: make(http.Header)})
+	require.NoError(t, err)
+	require.Empty(t, headerRequest.Headers.Get("X-Key-Rule"))
+}
+
 func TestOverrideParametersWithRequestHeaderTemplate(t *testing.T) {
 	ctx := context.Background()
 

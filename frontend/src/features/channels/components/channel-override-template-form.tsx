@@ -2,7 +2,7 @@
 // header/body override operations. Used by the standalone template manager and
 // by the inline edit dialog opened from the override dialog template picker.
 import { useCallback, useState } from 'react';
-import { useForm, useFieldArray } from 'react-hook-form';
+import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -20,9 +20,11 @@ import {
   isValidBodyOp,
   isValidHeaderOp,
   overrideFormSchema,
+  sanitizeOverrideOperationsForSubmit,
   validateOverrideOperations,
 } from '../utils/override-operations';
 import { HeaderOperationRow, OperationRow } from './override-operation-rows';
+import { useOverrideProjectModelSuggestions, useOverrideResolvedAPIKeyMap } from './use-override-condition-context';
 
 export interface ChannelOverrideTemplateFormValue {
   name: string;
@@ -36,9 +38,10 @@ interface Props {
   isSaving: boolean;
   submitLabel: string;
   onSubmit: (value: ChannelOverrideTemplateFormValue) => void;
+  portalContainer?: HTMLElement | null;
 }
 
-export function ChannelOverrideTemplateForm({ initialValue, isSaving, submitLabel, onSubmit }: Props) {
+export function ChannelOverrideTemplateForm({ initialValue, isSaving, submitLabel, onSubmit, portalContainer }: Props) {
   const { t } = useTranslation();
   const [name, setName] = useState(initialValue?.name ?? '');
   const [description, setDescription] = useState(initialValue?.description ?? '');
@@ -50,6 +53,11 @@ export function ChannelOverrideTemplateForm({ initialValue, isSaving, submitLabe
       bodyOverrideOperations: initialValue?.bodyOverrideOperations || [],
     },
   });
+
+  const watchedHeaderOps = useWatch({ control: form.control, name: 'headerOverrideOperations' }) || [];
+  const watchedBodyOps = useWatch({ control: form.control, name: 'bodyOverrideOperations' }) || [];
+  const projectModels = useOverrideProjectModelSuggestions(true);
+  const apiKeyMap = useOverrideResolvedAPIKeyMap(watchedHeaderOps, watchedBodyOps, true);
 
   const {
     fields: headerFields,
@@ -114,8 +122,8 @@ export function ChannelOverrideTemplateForm({ initialValue, isSaving, submitLabe
     onSubmit({
       name: trimmedName,
       description: description.trim(),
-      headerOverrideOperations: headerOps.filter(isValidHeaderOp),
-      bodyOverrideOperations: bodyOps.filter(isValidBodyOp),
+      headerOverrideOperations: sanitizeOverrideOperationsForSubmit(headerOps.filter(isValidHeaderOp)),
+      bodyOverrideOperations: sanitizeOverrideOperationsForSubmit(bodyOps.filter(isValidBodyOp)),
     });
   }, [name, description, form, onSubmit, t]);
 
@@ -168,6 +176,9 @@ export function ChannelOverrideTemplateForm({ initialValue, isSaving, submitLabe
                   control={form.control}
                   onUpdate={updateHeaderOp}
                   onRemove={removeHeader}
+                  projectModels={projectModels}
+                  apiKeyMap={apiKeyMap}
+                  portalContainer={portalContainer}
                 />
               ))}
 
@@ -199,6 +210,9 @@ export function ChannelOverrideTemplateForm({ initialValue, isSaving, submitLabe
                   fieldName='bodyOverrideOperations'
                   onUpdate={updateBodyOp}
                   onRemove={removeBody}
+                  projectModels={projectModels}
+                  apiKeyMap={apiKeyMap}
+                  portalContainer={portalContainer}
                 />
               ))}
 
