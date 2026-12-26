@@ -62,7 +62,41 @@ func showBuildInfo() {
 type logger struct{}
 
 func (l *logger) LogEvent(event fxevent.Event) {
+	if err := fxEventError(event); err != nil {
+		fmt.Fprintf(os.Stderr, "fx startup error (%T): %v\n", event, err)
+	}
 	log.Debug(context.Background(), "fx event", log.Any("event", event))
+}
+
+func fxEventError(event fxevent.Event) error {
+	switch e := event.(type) {
+	case *fxevent.Provided:
+		return e.Err
+	case *fxevent.Invoked:
+		return e.Err
+	case *fxevent.Started:
+		return e.Err
+	case *fxevent.Stopped:
+		return e.Err
+	case *fxevent.OnStartExecuted:
+		return e.Err
+	case *fxevent.OnStopExecuted:
+		return e.Err
+	case *fxevent.Replaced:
+		return e.Err
+	case *fxevent.Decorated:
+		return e.Err
+	case *fxevent.Supplied:
+		return e.Err
+	case *fxevent.Run:
+		return e.Err
+	case *fxevent.RolledBack:
+		return e.Err
+	case *fxevent.LoggerInitialized:
+		return e.Err
+	default:
+		return nil
+	}
 }
 
 func startServer() {

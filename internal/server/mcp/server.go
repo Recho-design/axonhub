@@ -38,7 +38,13 @@ type Services struct {
 }
 
 type Handler struct {
-	Services
+	DB       *ent.Client
+	System   *biz.SystemService
+	Channels *biz.ChannelService
+	Keys     *biz.APIKeyService
+	Models   *biz.ModelService
+	Requests *biz.RequestService
+
 	transport http.Handler
 	failures  failureLimiter
 	checks    chan struct{}
@@ -46,7 +52,16 @@ type Handler struct {
 }
 
 func NewHandler(s Services) *Handler {
-	h := &Handler{Services: s, checks: make(chan struct{}, 4), reads: make(chan struct{}, 2)}
+	h := &Handler{
+		DB:       s.DB,
+		System:   s.System,
+		Channels: s.Channels,
+		Keys:     s.Keys,
+		Models:   s.Models,
+		Requests: s.Requests,
+		checks:   make(chan struct{}, 4),
+		reads:    make(chan struct{}, 2),
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "axonhub", Version: "1.0.0"}, nil)
 	h.channelTools(server)
 	h.keyTools(server)
