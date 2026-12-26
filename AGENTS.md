@@ -137,3 +137,4 @@ Implementation conventions distilled from Heavy tasks are kept locally in `.agen
 | `model-level-channel-health.md` | `internal/server/biz/channel_metrics.go`, `internal/server/orchestrator/**` | 模型级渠道健康键、候选重排、AttemptSeq 所有权 |
 | `channel-model-multi-model-association.md` | `internal/objects/model.go`, `internal/server/biz/**`, `frontend/src/features/models/**` | channel_model 多模型 modelIds 存储契约、兼容归一、strict 多选控件 |
 | `tool-schema-normalization.md` | `llm/tools.go`, `llm/tool_placeholder.go`, `llm/transformer/**`, `internal/server/orchestrator/**` | 函数工具参数 Schema 的空值归一、无参判定、渠道级占位参数注入与直通/覆写注入契约 |
+| `builtin-admin-mcp.md` | `internal/server/biz/system_mcp.go`, `internal/server/mcp/**`, `frontend/src/features/system/components/mcp-settings.tsx` | 内置管理型 MCP 的密钥隔离、反代无状态契约、模型本地索引分离与请求智能省略约束 |

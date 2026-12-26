@@ -105,6 +105,7 @@ func (svc *BackupService) doBackupToWriter(ctx context.Context, opts BackupOptio
 // Deployment-specific values are excluded because their references or secrets are
 // valid only for the source instance.
 var systemConfigBackupKeys = []string{
+	// MCP credentials are deployment-local and must never be exported.
 	biz.SystemKeyBrandName,
 	biz.SystemKeyBrandLogo,
 	biz.SystemKeyTitle,

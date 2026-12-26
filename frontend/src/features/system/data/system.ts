@@ -1974,3 +1974,88 @@ export function useUpdateCatalogSettings() {
     },
   });
 }
+
+// MCP Settings
+const MCP_SETTINGS_QUERY = `
+  query MCPSettings {
+    mcpSettings {
+      enabled
+      hasToken
+      tokenPreview
+      updatedAt
+    }
+  }
+`;
+
+const UPDATE_MCP_SETTINGS_MUTATION = `
+  mutation UpdateMCPSettings($input: UpdateMCPSettingsInput!) {
+    updateMCPSettings(input: $input) {
+      settings {
+        enabled
+        hasToken
+        tokenPreview
+        updatedAt
+      }
+      plainToken
+    }
+  }
+`;
+
+export interface MCPSettings {
+  enabled: boolean;
+  hasToken: boolean;
+  tokenPreview?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface UpdateMCPSettingsInput {
+  enabled?: boolean;
+  token?: string;
+  generateToken?: boolean;
+  clearToken?: boolean;
+}
+
+export interface UpdateMCPSettingsPayload {
+  settings: MCPSettings;
+  plainToken?: string | null;
+}
+
+export function useMCPSettings(options?: { enabled?: boolean }) {
+  const { handleError } = useErrorHandler();
+  const { isOwner } = usePermissions();
+  const authUserId = useAuthStore((state) => state.auth.user?.id ?? null);
+
+  return useQuery({
+    queryKey: ['mcpSettings', authUserId ?? 'signed-out', isOwner],
+    enabled: (options?.enabled ?? true) && isOwner,
+    queryFn: async () => {
+      try {
+        const data = await graphqlRequest<{ mcpSettings: MCPSettings }>(MCP_SETTINGS_QUERY);
+        return data.mcpSettings;
+      } catch (error) {
+        handleError(error, i18n.t('common.errors.internalServerError'));
+        throw error;
+      }
+    },
+  });
+}
+
+export function useUpdateMCPSettings() {
+  const queryClient = useQueryClient();
+  const { handleError } = useErrorHandler();
+
+  return useMutation({
+    mutationFn: async (input: UpdateMCPSettingsInput) => {
+      const data = await graphqlRequest<{ updateMCPSettings: UpdateMCPSettingsPayload }>(UPDATE_MCP_SETTINGS_MUTATION, { input });
+      return data.updateMCPSettings;
+    },
+    onSuccess: (payload) => {
+      queryClient.setQueriesData({ queryKey: ['mcpSettings'] }, payload.settings);
+      queryClient.invalidateQueries({ queryKey: ['mcpSettings'] });
+      toast.success(i18n.t('common.success.systemUpdated'));
+    },
+    onError: (error) => {
+      handleError(error, i18n.t('common.errors.systemUpdateFailed'));
+    },
+  });
+}

@@ -73,6 +73,15 @@ converters:
 
 # This section declares type mapping between the GraphQL and Go type systems.
 models:
+  MCPSettings:
+    model: github.com/looplj/axonhub/internal/server/biz.MCPSettingsView
+  UpdateMCPSettingsInput:
+    model: github.com/looplj/axonhub/internal/server/biz.UpdateMCPSettingsInput
+  UpdateMCPSettingsPayload:
+    model: github.com/looplj/axonhub/internal/server/biz.MCPSettingsResult
+    fields:
+      plainToken:
+        fieldName: GeneratedToken
   ModelCatalogFallbackReason:
     model: github.com/looplj/axonhub/internal/server/biz.ModelCatalogFallbackReason
   ReferencePriceField:

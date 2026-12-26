@@ -22,6 +22,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/gql"
 	"github.com/looplj/axonhub/internal/server/gql/openapi"
 	"github.com/looplj/axonhub/internal/server/lifecycle"
+	"github.com/looplj/axonhub/internal/server/mcp"
 	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/internal/server/orchestrator"
 	"github.com/looplj/axonhub/internal/server/plugin"
@@ -123,6 +124,7 @@ func Run(opts ...fx.Option) {
 	constructors := []any{
 		openapi.NewGraphqlHandlers,
 		gql.NewGraphqlHandlers,
+		mcp.NewHandler,
 		gc.NewWorker,
 		New,
 		NewIPAccessControlRuntime,

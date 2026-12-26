@@ -1002,6 +1002,13 @@ type ComplexityRoot struct {
 		UsingServerDefaults func(childComplexity int) int
 	}
 
+	MCPSettings struct {
+		Enabled      func(childComplexity int) int
+		HasToken     func(childComplexity int) int
+		TokenPreview func(childComplexity int) int
+		UpdatedAt    func(childComplexity int) int
+	}
+
 	Model struct {
 		AssociatedChannelCount func(childComplexity int) int
 		CatalogAliases         func(childComplexity int) int
@@ -1280,6 +1287,7 @@ type ComplexityRoot struct {
 		UpdateDataStorage                     func(childComplexity int, id objects.GUID, input ent.UpdateDataStorageInput) int
 		UpdateDefaultDataStorage              func(childComplexity int, input UpdateDefaultDataStorageInput) int
 		UpdateKeepAliveSettings               func(childComplexity int, input biz.KeepAliveSettings) int
+		UpdateMCPSettings                     func(childComplexity int, input biz.UpdateMCPSettingsInput) int
 		UpdateMe                              func(childComplexity int, input UpdateMeInput) int
 		UpdateModel                           func(childComplexity int, id objects.GUID, input ent.UpdateModelInput, editedPrices []*biz.ManualPriceEdit, expectedVersion *string) int
 		UpdateModelStatus                     func(childComplexity int, id objects.GUID, status model.Status) int
@@ -1793,6 +1801,7 @@ type ComplexityRoot struct {
 		FetchModels                     func(childComplexity int, input biz.FetchModelsInput) int
 		GetCacheDiagnostics             func(childComplexity int, input *GetCacheDiagnosticsInput) int
 		KeepAliveSettings               func(childComplexity int) int
+		McpSettings                     func(childComplexity int) int
 		Me                              func(childComplexity int) int
 		ModelCatalogOffers              func(childComplexity int, providers []string, first *int, after *string, refresh *bool) int
 		ModelPerformanceStats           func(childComplexity int) int
@@ -2357,6 +2366,11 @@ type ComplexityRoot struct {
 		Models  func(childComplexity int) int
 	}
 
+	UpdateMCPSettingsPayload struct {
+		GeneratedToken func(childComplexity int) int
+		Settings       func(childComplexity int) int
+	}
+
 	UpstreamErrorPolicy struct {
 		CustomMessage func(childComplexity int) int
 		Mode          func(childComplexity int) int
@@ -2721,6 +2735,7 @@ type MutationResolver interface {
 	UpdateQuotaRoutingSettings(ctx context.Context, input UpdateQuotaRoutingSettingsInput) (bool, error)
 	UpdateProviderQuotaCollectionSettings(ctx context.Context, input UpdateProviderQuotaCollectionSettingsInput) (bool, error)
 	UpdateSecuritySettings(ctx context.Context, input UpdateSecuritySettingsInput) (bool, error)
+	UpdateMCPSettings(ctx context.Context, input biz.UpdateMCPSettingsInput) (*biz.MCPSettingsResult, error)
 	CheckProviderQuotas(ctx context.Context) (bool, error)
 	ResetChannelQuotaNow(ctx context.Context, channelID objects.GUID, resetID *string) (bool, error)
 	TriggerGcCleanup(ctx context.Context, input gc.TriggerGcCleanupInput) (bool, error)
@@ -2876,6 +2891,7 @@ type QueryResolver interface {
 	QuotaRoutingSettings(ctx context.Context) (*biz.QuotaRoutingSettings, error)
 	ProviderQuotaCollectionSettings(ctx context.Context) (*biz.ProviderQuotaCollectionSettings, error)
 	SecuritySettings(ctx context.Context) (*biz.SecuritySettings, error)
+	McpSettings(ctx context.Context) (*biz.MCPSettingsView, error)
 	ProxyPresets(ctx context.Context) ([]*biz.ProxyPreset, error)
 	UserAgentPassThroughSettings(ctx context.Context) (*UserAgentPassThroughSettings, error)
 	PassThroughSettings(ctx context.Context) (*PassThroughSettings, error)
@@ -6404,6 +6420,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.KeepAliveSettings.UsingServerDefaults(childComplexity), true
 
+	case "MCPSettings.enabled":
+		if e.complexity.MCPSettings.Enabled == nil {
+			break
+		}
+
+		return e.complexity.MCPSettings.Enabled(childComplexity), true
+	case "MCPSettings.hasToken":
+		if e.complexity.MCPSettings.HasToken == nil {
+			break
+		}
+
+		return e.complexity.MCPSettings.HasToken(childComplexity), true
+	case "MCPSettings.tokenPreview":
+		if e.complexity.MCPSettings.TokenPreview == nil {
+			break
+		}
+
+		return e.complexity.MCPSettings.TokenPreview(childComplexity), true
+	case "MCPSettings.updatedAt":
+		if e.complexity.MCPSettings.UpdatedAt == nil {
+			break
+		}
+
+		return e.complexity.MCPSettings.UpdatedAt(childComplexity), true
+
 	case "Model.associatedChannelCount":
 		if e.complexity.Model.AssociatedChannelCount == nil {
 			break
@@ -8262,6 +8303,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.UpdateKeepAliveSettings(childComplexity, args["input"].(biz.KeepAliveSettings)), true
+	case "Mutation.updateMCPSettings":
+		if e.complexity.Mutation.UpdateMCPSettings == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_updateMCPSettings_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.UpdateMCPSettings(childComplexity, args["input"].(biz.UpdateMCPSettingsInput)), true
 	case "Mutation.updateMe":
 		if e.complexity.Mutation.UpdateMe == nil {
 			break
@@ -10640,6 +10692,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.KeepAliveSettings(childComplexity), true
+	case "Query.mcpSettings":
+		if e.complexity.Query.McpSettings == nil {
+			break
+		}
+
+		return e.complexity.Query.McpSettings(childComplexity), true
 	case "Query.me":
 		if e.complexity.Query.Me == nil {
 			break
@@ -13122,6 +13180,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.UnassociatedChannel.Models(childComplexity), true
 
+	case "UpdateMCPSettingsPayload.plainToken":
+		if e.complexity.UpdateMCPSettingsPayload.GeneratedToken == nil {
+			break
+		}
+
+		return e.complexity.UpdateMCPSettingsPayload.GeneratedToken(childComplexity), true
+	case "UpdateMCPSettingsPayload.settings":
+		if e.complexity.UpdateMCPSettingsPayload.Settings == nil {
+			break
+		}
+
+		return e.complexity.UpdateMCPSettingsPayload.Settings(childComplexity), true
+
 	case "UpstreamErrorPolicy.customMessage":
 		if e.complexity.UpstreamErrorPolicy.CustomMessage == nil {
 			break
@@ -14148,6 +14219,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputUpdateDefaultDataStorageInput,
 		ec.unmarshalInputUpdateKeepAliveConfigInput,
 		ec.unmarshalInputUpdateKeepAliveInput,
+		ec.unmarshalInputUpdateMCPSettingsInput,
 		ec.unmarshalInputUpdateMeInput,
 		ec.unmarshalInputUpdateModelInput,
 		ec.unmarshalInputUpdateMyPasswordInput,
@@ -16013,6 +16085,17 @@ func (ec *executionContext) field_Mutation_updateKeepAliveSettings_args(ctx cont
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNUpdateKeepAliveInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐKeepAliveSettings)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_updateMCPSettings_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNUpdateMCPSettingsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐUpdateMCPSettingsInput)
 	if err != nil {
 		return nil, err
 	}
@@ -35928,6 +36011,122 @@ func (ec *executionContext) fieldContext_KeepAliveSettings_usingServerDefaults(_
 	return fc, nil
 }
 
+func (ec *executionContext) _MCPSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsView) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MCPSettings_enabled,
+		func(ctx context.Context) (any, error) {
+			return obj.Enabled, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MCPSettings_enabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MCPSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MCPSettings_hasToken(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsView) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MCPSettings_hasToken,
+		func(ctx context.Context) (any, error) {
+			return obj.HasToken, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MCPSettings_hasToken(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MCPSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MCPSettings_tokenPreview(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsView) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MCPSettings_tokenPreview,
+		func(ctx context.Context) (any, error) {
+			return obj.TokenPreview, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_MCPSettings_tokenPreview(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MCPSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MCPSettings_updatedAt(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsView) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MCPSettings_updatedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.UpdatedAt, nil
+		},
+		nil,
+		ec.marshalOTime2ᚖtimeᚐTime,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_MCPSettings_updatedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MCPSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Model_id(ctx context.Context, field graphql.CollectedField, obj *ent.Model) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -44037,6 +44236,53 @@ func (ec *executionContext) fieldContext_Mutation_updateSecuritySettings(ctx con
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_updateSecuritySettings_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_updateMCPSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_updateMCPSettings,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().UpdateMCPSettings(ctx, fc.Args["input"].(biz.UpdateMCPSettingsInput))
+		},
+		nil,
+		ec.marshalNUpdateMCPSettingsPayload2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_updateMCPSettings(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "settings":
+				return ec.fieldContext_UpdateMCPSettingsPayload_settings(ctx, field)
+			case "plainToken":
+				return ec.fieldContext_UpdateMCPSettingsPayload_plainToken(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type UpdateMCPSettingsPayload", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_updateMCPSettings_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -58506,6 +58752,45 @@ func (ec *executionContext) fieldContext_Query_securitySettings(_ context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_mcpSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_mcpSettings,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Query().McpSettings(ctx)
+		},
+		nil,
+		ec.marshalNMCPSettings2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsView,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_mcpSettings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "enabled":
+				return ec.fieldContext_MCPSettings_enabled(ctx, field)
+			case "hasToken":
+				return ec.fieldContext_MCPSettings_hasToken(ctx, field)
+			case "tokenPreview":
+				return ec.fieldContext_MCPSettings_tokenPreview(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_MCPSettings_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type MCPSettings", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_proxyPresets(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -70225,6 +70510,74 @@ func (ec *executionContext) _UnassociatedChannel_models(ctx context.Context, fie
 func (ec *executionContext) fieldContext_UnassociatedChannel_models(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "UnassociatedChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _UpdateMCPSettingsPayload_settings(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_UpdateMCPSettingsPayload_settings,
+		func(ctx context.Context) (any, error) {
+			return obj.Settings, nil
+		},
+		nil,
+		ec.marshalNMCPSettings2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsView,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_UpdateMCPSettingsPayload_settings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "UpdateMCPSettingsPayload",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "enabled":
+				return ec.fieldContext_MCPSettings_enabled(ctx, field)
+			case "hasToken":
+				return ec.fieldContext_MCPSettings_hasToken(ctx, field)
+			case "tokenPreview":
+				return ec.fieldContext_MCPSettings_tokenPreview(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_MCPSettings_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type MCPSettings", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _UpdateMCPSettingsPayload_plainToken(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_UpdateMCPSettingsPayload_plainToken,
+		func(ctx context.Context) (any, error) {
+			return obj.GeneratedToken, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_UpdateMCPSettingsPayload_plainToken(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "UpdateMCPSettingsPayload",
 		Field:      field,
 		IsMethod:   false,
 		IsResolver: false,
@@ -98431,6 +98784,54 @@ func (ec *executionContext) unmarshalInputUpdateKeepAliveInput(ctx context.Conte
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputUpdateMCPSettingsInput(ctx context.Context, obj any) (biz.UpdateMCPSettingsInput, error) {
+	var it biz.UpdateMCPSettingsInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"enabled", "token", "generateToken", "clearToken"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "enabled":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("enabled"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Enabled = data
+		case "token":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("token"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Token = data
+		case "generateToken":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("generateToken"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.GenerateToken = data
+		case "clearToken":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("clearToken"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ClearToken = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputUpdateMeInput(ctx context.Context, obj any) (UpdateMeInput, error) {
 	var it UpdateMeInput
 	asMap := map[string]any{}
@@ -111614,6 +112015,54 @@ func (ec *executionContext) _KeepAliveSettings(ctx context.Context, sel ast.Sele
 	return out
 }
 
+var mCPSettingsImplementors = []string{"MCPSettings"}
+
+func (ec *executionContext) _MCPSettings(ctx context.Context, sel ast.SelectionSet, obj *biz.MCPSettingsView) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, mCPSettingsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("MCPSettings")
+		case "enabled":
+			out.Values[i] = ec._MCPSettings_enabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hasToken":
+			out.Values[i] = ec._MCPSettings_hasToken(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tokenPreview":
+			out.Values[i] = ec._MCPSettings_tokenPreview(ctx, field, obj)
+		case "updatedAt":
+			out.Values[i] = ec._MCPSettings_updatedAt(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var modelImplementors = []string{"Model", "Node"}
 
 func (ec *executionContext) _Model(ctx context.Context, sel ast.SelectionSet, obj *ent.Model) graphql.Marshaler {
@@ -113600,6 +114049,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "updateSecuritySettings":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_updateSecuritySettings(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "updateMCPSettings":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_updateMCPSettings(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -119368,6 +119824,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "mcpSettings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_mcpSettings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "proxyPresets":
 			field := field
 
@@ -125021,6 +125499,47 @@ func (ec *executionContext) _UnassociatedChannel(ctx context.Context, sel ast.Se
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var updateMCPSettingsPayloadImplementors = []string{"UpdateMCPSettingsPayload"}
+
+func (ec *executionContext) _UpdateMCPSettingsPayload(ctx context.Context, sel ast.SelectionSet, obj *biz.MCPSettingsResult) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, updateMCPSettingsPayloadImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("UpdateMCPSettingsPayload")
+		case "settings":
+			out.Values[i] = ec._UpdateMCPSettingsPayload_settings(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "plainToken":
+			out.Values[i] = ec._UpdateMCPSettingsPayload_plainToken(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -131110,6 +131629,20 @@ func (ec *executionContext) unmarshalNLoadApiKeyProfileTemplateInput2githubᚗco
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) marshalNMCPSettings2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsView(ctx context.Context, sel ast.SelectionSet, v biz.MCPSettingsView) graphql.Marshaler {
+	return ec._MCPSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNMCPSettings2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsView(ctx context.Context, sel ast.SelectionSet, v *biz.MCPSettingsView) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._MCPSettings(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNManualPriceEdit2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐManualPriceEdit(ctx context.Context, v any) (*biz.ManualPriceEdit, error) {
 	res, err := ec.unmarshalInputManualPriceEdit(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
@@ -134793,6 +135326,25 @@ func (ec *executionContext) unmarshalNUpdateKeepAliveConfigInput2githubᚗcomᚋ
 func (ec *executionContext) unmarshalNUpdateKeepAliveInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐKeepAliveSettings(ctx context.Context, v any) (biz.KeepAliveSettings, error) {
 	res, err := ec.unmarshalInputUpdateKeepAliveInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNUpdateMCPSettingsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐUpdateMCPSettingsInput(ctx context.Context, v any) (biz.UpdateMCPSettingsInput, error) {
+	res, err := ec.unmarshalInputUpdateMCPSettingsInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNUpdateMCPSettingsPayload2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsResult(ctx context.Context, sel ast.SelectionSet, v biz.MCPSettingsResult) graphql.Marshaler {
+	return ec._UpdateMCPSettingsPayload(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNUpdateMCPSettingsPayload2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐMCPSettingsResult(ctx context.Context, sel ast.SelectionSet, v *biz.MCPSettingsResult) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._UpdateMCPSettingsPayload(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNUpdateMeInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋgqlᚐUpdateMeInput(ctx context.Context, v any) (UpdateMeInput, error) {

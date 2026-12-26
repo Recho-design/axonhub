@@ -207,6 +207,25 @@ input UpdateProviderQuotaCollectionSettingsInput {
   providers: [ProviderQuotaCollectionProviderInput!]
 }
 
+type MCPSettings {
+  enabled: Boolean!
+  hasToken: Boolean!
+  tokenPreview: String
+  updatedAt: Time
+}
+
+input UpdateMCPSettingsInput {
+  enabled: Boolean
+  token: String
+  generateToken: Boolean
+  clearToken: Boolean
+}
+
+type UpdateMCPSettingsPayload {
+  settings: MCPSettings!
+  plainToken: String
+}
+
 type SecuritySettings {
   blockedIPs: [String!]!
   showRequestLogIPBanIcon: Boolean!
@@ -463,6 +482,7 @@ extend type Mutation {
   updateQuotaRoutingSettings(input: UpdateQuotaRoutingSettingsInput!): Boolean!
   updateProviderQuotaCollectionSettings(input: UpdateProviderQuotaCollectionSettingsInput!): Boolean!
   updateSecuritySettings(input: UpdateSecuritySettingsInput!): Boolean!
+  updateMCPSettings(input: UpdateMCPSettingsInput!): UpdateMCPSettingsPayload!
   checkProviderQuotas: Boolean!
   resetChannelQuotaNow(channelID: ID!, resetID: String): Boolean!
   triggerGcCleanup(input: TriggerGcCleanupInput!): Boolean!
@@ -537,6 +557,7 @@ extend type Query {
   quotaRoutingSettings: QuotaRoutingSettings!
   providerQuotaCollectionSettings: ProviderQuotaCollectionSettings!
   securitySettings: SecuritySettings!
+  mcpSettings: MCPSettings!
   proxyPresets: [ProxyPreset!]!
   userAgentPassThroughSettings: UserAgentPassThroughSettings!
   passThroughSettings: PassThroughSettings!

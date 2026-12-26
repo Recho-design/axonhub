@@ -12,6 +12,9 @@ import (
 // SystemJWTSecretKey identifies the system setting reserved for JWT signing.
 const SystemJWTSecretKey = "system_jwt_secret_key"
 
+// SystemMCPSettingsKey identifies the MCP settings containing the private token hash.
+const SystemMCPSettingsKey = "system_mcp_settings"
+
 type (
 	// QueryPolicy will deny if the query rule returns nil or privacy.Skip.
 	QueryPolicy []privacy.QueryRule
@@ -42,7 +45,7 @@ func (policies QueryPolicy) EvalQuery(ctx context.Context, q ent.Query) error {
 	// Resource constraints must apply to every Ent entry point, including node/nodes
 	// and aggregate queries, before a business scope can allow the query.
 	if query, ok := q.(*ent.SystemQuery); ok {
-		query.Where(system.KeyNEQ(SystemJWTSecretKey))
+		query.Where(system.KeyNotIn(SystemJWTSecretKey, SystemMCPSettingsKey))
 	}
 
 	for _, policy := range policies {

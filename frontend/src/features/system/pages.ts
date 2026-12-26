@@ -7,6 +7,7 @@ import { DiagnosticsSettings } from './components/diagnostics-settings';
 import { ForwardingSettings } from './components/forwarding-settings';
 import { GeneralSettings } from './components/general-settings';
 import { KeepAliveSettings } from './components/keep-alive-settings';
+import { MCPSettings } from './components/mcp-settings';
 import { ProxyPresetsSettings } from './components/proxy-presets-settings';
 import { QuotaSettings } from './components/quota-settings';
 import { RetrySettings } from './components/retry-settings';
@@ -32,6 +33,7 @@ export type SystemTabKey =
   | 'webhook'
   | 'claude-code'
   | 'codex'
+  | 'mcp'
   | 'storage'
   | 'diagnostics'
   | 'backup';
@@ -78,6 +80,7 @@ export const SYSTEM_PAGES: Record<SystemPageKey, SystemPageDef> = {
       { key: 'webhook', labelKey: 'system.tabs.webhook', component: WebhookSettings },
       { key: 'claude-code', labelKey: 'system.tabs.claudeCode', component: ClaudeCodeSettings },
       { key: 'codex', labelKey: 'system.tabs.codex', component: CodexCompatibilitySettings },
+      { key: 'mcp', labelKey: 'system.tabs.mcp', component: MCPSettings, ownerOnly: true },
     ],
   },
   operations: {

@@ -5,6 +5,7 @@
 //	internal/ent/schema/request_body_chunk_ref.go
 //	internal/server/biz/request.go
 //	internal/server/gc/gc.go
+//	internal/server/mcp/request_payload.go
 //
 // 注意事项: 调用方必须先在同一事务中新建所属项目的所有者；只在同一项目内复用内容。
 
@@ -234,6 +235,31 @@ func (p *ChunkedRequestBody) Save(ctx context.Context, client *ent.Client, proje
 		return struct{}{}, nil
 	})
 	return err
+}
+
+// LoadRequestBodyPrefix reads only the first verified chunk of an already authorized owner.
+// A prefix cannot certify the checksum of the entire request body.
+func (s *RequestService) LoadRequestBodyPrefix(ctx context.Context, projectID, requestID, executionID int) ([]byte, error) {
+	if !validRequestBodyOwner(projectID, requestID, executionID) {
+		return nil, errors.New("invalid chunked request body owner")
+	}
+	client := s.entFromContext(ctx)
+	return authz.RunAsHost(ctx, client, "preview request body prefix", func(hostCtx context.Context) ([]byte, error) {
+		query := client.RequestBodyChunkRef.Query().Where(requestbodychunkref.PositionEQ(0))
+		if requestID > 0 {
+			query.Where(requestbodychunkref.RequestIDEQ(requestID), requestbodychunkref.ExecutionIDIsNil())
+		} else {
+			query.Where(requestbodychunkref.ExecutionIDEQ(executionID), requestbodychunkref.RequestIDIsNil())
+		}
+		chunk, err := query.QueryChunk().Where(requestbodychunk.ProjectIDEQ(projectID)).Only(hostCtx)
+		if err != nil {
+			return nil, err
+		}
+		if len(chunk.Data) == 0 || len(chunk.Data) > requestBodyChunkMax || requestBodyHash(chunk.Data) != chunk.Hash {
+			return nil, errors.New("request body prefix is missing or corrupt")
+		}
+		return chunk.Data, nil
+	})
 }
 
 // LoadChunkedRequestBody reconstructs the exact stored bytes or reports corruption.

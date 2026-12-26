@@ -271,6 +271,14 @@ func (r *mutationResolver) UpdateSecuritySettings(ctx context.Context, input Upd
 	return true, nil
 }
 
+// UpdateMCPSettings is the resolver for the updateMCPSettings field.
+func (r *mutationResolver) UpdateMCPSettings(ctx context.Context, input biz.UpdateMCPSettingsInput) (*biz.MCPSettingsResult, error) {
+	if user, ok := contexts.GetUser(ctx); !ok || user == nil || !scopes.IsDirectOwner(ctx) {
+		return nil, ErrNotOwner
+	}
+	return r.systemService.UpdateMCPSettings(ctx, input)
+}
+
 // CheckProviderQuotas is the resolver for the checkProviderQuotas field.
 func (r *mutationResolver) CheckProviderQuotas(ctx context.Context) (bool, error) {
 	if r.providerQuotaService == nil {
@@ -752,6 +760,14 @@ func (r *queryResolver) SecuritySettings(ctx context.Context) (*biz.SecuritySett
 	}
 
 	return r.systemService.SecuritySettings(ctx)
+}
+
+// McpSettings is the resolver for the mcpSettings field.
+func (r *queryResolver) McpSettings(ctx context.Context) (*biz.MCPSettingsView, error) {
+	if user, ok := contexts.GetUser(ctx); !ok || user == nil || !scopes.IsDirectOwner(ctx) {
+		return nil, ErrNotOwner
+	}
+	return r.systemService.MCPSettingsView(ctx)
 }
 
 // ProxyPresets is the resolver for the proxyPresets field.

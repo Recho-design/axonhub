@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/gin-contrib/cors"
@@ -18,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/gql"
 	"github.com/looplj/axonhub/internal/server/gql/openapi"
+	"github.com/looplj/axonhub/internal/server/mcp"
 	"github.com/looplj/axonhub/internal/server/middleware"
 	"github.com/looplj/axonhub/internal/server/plugin"
 	"github.com/looplj/axonhub/internal/server/realtime"
@@ -28,6 +30,7 @@ type Handlers struct {
 	fx.In
 
 	Graphql            *gql.GraphqlHandler
+	MCP                *mcp.Handler
 	OpenAPIGraphql     *openapi.GraphqlHandler
 	OpenAI             *api.OpenAIHandlers
 	Realtime           *api.RealtimeHandlers
@@ -75,12 +78,19 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 	server.Use(middleware.WithLoggingTracing(server.Config.Trace))
 	server.Use(middleware.WithMetrics())
 
+	// Register MCP before wildcard preflight so disabled requests remain hidden.
+	mcpGroup := server.Group("/mcp", middleware.WithIPBlocklist(services.SystemService), middleware.WithTimeout(60*time.Second))
+	mcpGroup.POST("", handlers.MCP.RequireEnabled, handlers.MCP.Serve)
+	mcpGroup.GET("", handlers.MCP.RequireEnabled, handlers.MCP.Serve)
+	mcpGroup.DELETE("", handlers.MCP.RequireEnabled, handlers.MCP.Serve)
+
 	// Setup CORS middleware at server level if enabled
 	if server.Config.CORS.Enabled {
 		corsConfig := cors.DefaultConfig()
 		corsConfig.AllowOrigins = server.Config.CORS.AllowedOrigins
 		corsConfig.AllowMethods = server.Config.CORS.AllowedMethods
 		corsConfig.AllowHeaders = server.Config.CORS.AllowedHeaders
+		corsConfig.AllowHeaders = append(corsConfig.AllowHeaders, "Authorization", "X-MCP-Token", "Mcp-Protocol-Version")
 		corsConfig.ExposeHeaders = server.Config.CORS.ExposedHeaders
 		corsConfig.AllowCredentials = server.Config.CORS.AllowCredentials
 		corsConfig.MaxAge = server.Config.CORS.MaxAge
@@ -89,7 +99,24 @@ func SetupRoutes(server *Server, handlers Handlers, client *ent.Client, services
 		// 插件 UI 使用自己的匿名 CORS，原因见 skipCredentialedCORS。
 		credentialedCORS := skipCredentialedCORS(corsHandler)
 		server.Use(credentialedCORS)
-		server.OPTIONS("*any", credentialedCORS)
+		server.OPTIONS("*any", func(c *gin.Context) {
+			if c.Request.URL.Path == "/mcp" {
+				handlers.MCP.Options(c)
+				if !c.IsAborted() {
+					credentialedCORS(c)
+				}
+				return
+			}
+			credentialedCORS(c)
+		})
+	} else {
+		server.OPTIONS("*any", func(c *gin.Context) {
+			if c.Request.URL.Path == "/mcp" {
+				handlers.MCP.Options(c)
+				return
+			}
+			c.Status(http.StatusNoContent)
+		})
 	}
 
 	publicGroup := server.Group("", middleware.WithTimeout(server.Config.RequestTimeout))
