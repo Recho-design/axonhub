@@ -6,6 +6,7 @@
 //	internal/server/biz/model_association_matcher.go
 //	internal/objects/model.go
 //	.agents/specs/channel-model-multi-model-association.md
+// 注意事项: associationsInput 不能直接引用 objects.ModelAssociation，其内嵌的 objects.Condition 为自递归结构，会导致启动时 mcp.AddTool 生成 JSON Schema 失败并 panic。
 package mcp
 
 import (
@@ -46,12 +47,12 @@ type upsertModel struct {
 	DisableDeveloperSettingsInheritance *bool   `json:"disable_developer_settings_inheritance,omitempty" jsonschema:"Disable developer-level association inheritance"`
 }
 type associationsInput struct {
-	ID           int                         `json:"id" jsonschema:"Numeric model ID"`
-	Action       string                      `json:"action" jsonschema:"add, update_at, remove_at, reorder, or replace_all"`
-	Index        *int                        `json:"index,omitempty" jsonschema:"Zero-based local associations index from get_model; never use effective_associations"`
-	Order        []int                       `json:"order,omitempty" jsonschema:"Complete zero-based index order for reorder"`
-	Association  *objects.ModelAssociation   `json:"association,omitempty" jsonschema:"Association for add or update_at"`
-	Associations []*objects.ModelAssociation `json:"associations,omitempty" jsonschema:"Complete replacement; required for replace_all"`
+	ID           int      `json:"id" jsonschema:"Numeric model ID"`
+	Action       string   `json:"action" jsonschema:"add, update_at, remove_at, reorder, or replace_all"`
+	Index        *int     `json:"index,omitempty" jsonschema:"Zero-based local associations index from get_model; never use effective_associations"`
+	Order        []int    `json:"order,omitempty" jsonschema:"Complete zero-based index order for reorder"`
+	Association  object   `json:"association,omitempty" jsonschema:"Association object for add or update_at (same shape as get_model associations items)"`
+	Associations []object `json:"associations,omitempty" jsonschema:"Complete replacement association list; required for replace_all"`
 }
 type deleteModel struct {
 	ID             int    `json:"id" jsonschema:"Numeric model ID"`
@@ -192,9 +193,13 @@ func (in associationsInput) apply(settings *objects.ModelSettings) error {
 		if index < 0 || index > len(items) {
 			return problem("index is outside the insertion range")
 		}
+		assoc, err := decodeAssociation(in.Association)
+		if err != nil {
+			return err
+		}
 		items = append(items, nil)
 		copy(items[index+1:], items[index:])
-		items[index] = in.Association
+		items[index] = assoc
 	case "update_at", "remove_at":
 		if index < 0 || index >= len(items) {
 			return problem("valid local association index is required")
@@ -202,7 +207,11 @@ func (in associationsInput) apply(settings *objects.ModelSettings) error {
 		if in.Action == "remove_at" {
 			items = append(items[:index], items[index+1:]...)
 		} else if in.Association != nil {
-			items[index] = in.Association
+			assoc, err := decodeAssociation(in.Association)
+			if err != nil {
+				return err
+			}
+			items[index] = assoc
 		} else {
 			return problem("association is required for update_at")
 		}
@@ -212,7 +221,11 @@ func (in associationsInput) apply(settings *objects.ModelSettings) error {
 		if in.Associations == nil {
 			return problem("associations is required for replace_all")
 		}
-		items = in.Associations
+		next, err := decodeAssociations(in.Associations)
+		if err != nil {
+			return err
+		}
+		items = next
 	default:
 		return problem("unsupported association action")
 	}
@@ -236,6 +249,29 @@ func (in associationsInput) reorder(settings *objects.ModelSettings) error {
 	}
 	settings.Associations = ordered
 	return nil
+}
+
+func decodeAssociation(in object) (*objects.ModelAssociation, error) {
+	if in == nil {
+		return nil, problem("association cannot be null")
+	}
+	var assoc objects.ModelAssociation
+	if err := decodeObject(in, &assoc); err != nil {
+		return nil, err
+	}
+	return &assoc, nil
+}
+
+func decodeAssociations(list []object) ([]*objects.ModelAssociation, error) {
+	out := make([]*objects.ModelAssociation, 0, len(list))
+	for _, raw := range list {
+		assoc, err := decodeAssociation(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, assoc)
+	}
+	return out, nil
 }
 
 func (h *Handler) modelPage(ctx context.Context, rows []*ent.Model) ([]object, error) {
