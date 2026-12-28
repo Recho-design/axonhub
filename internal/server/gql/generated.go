@@ -1003,6 +1003,7 @@ type ComplexityRoot struct {
 	}
 
 	MCPSettings struct {
+		CanCopyToken func(childComplexity int) int
 		Enabled      func(childComplexity int) int
 		HasToken     func(childComplexity int) int
 		TokenPreview func(childComplexity int) int
@@ -1802,6 +1803,7 @@ type ComplexityRoot struct {
 		GetCacheDiagnostics             func(childComplexity int, input *GetCacheDiagnosticsInput) int
 		KeepAliveSettings               func(childComplexity int) int
 		McpSettings                     func(childComplexity int) int
+		McpToken                        func(childComplexity int) int
 		Me                              func(childComplexity int) int
 		ModelCatalogOffers              func(childComplexity int, providers []string, first *int, after *string, refresh *bool) int
 		ModelPerformanceStats           func(childComplexity int) int
@@ -2346,14 +2348,15 @@ type ComplexityRoot struct {
 	}
 
 	TransformOptions struct {
-		ForceArrayInputs               func(childComplexity int) int
-		ForceArrayInstructions         func(childComplexity int) int
-		ForceArrayStop                 func(childComplexity int) int
-		ImagePruneBatchSize            func(childComplexity int) int
-		InjectEmptyToolPlaceholder     func(childComplexity int) int
-		MaxImages                      func(childComplexity int) int
-		ReasoningEffortMapping         func(childComplexity int) int
-		ReplaceDeveloperRoleWithSystem func(childComplexity int) int
+		ForceArrayInputs                    func(childComplexity int) int
+		ForceArrayInstructions              func(childComplexity int) int
+		ForceArrayStop                      func(childComplexity int) int
+		ImagePruneBatchSize                 func(childComplexity int) int
+		InjectEmptyToolPlaceholder          func(childComplexity int) int
+		MaxImages                           func(childComplexity int) int
+		ReasoningEffortMapping              func(childComplexity int) int
+		ReplaceDeveloperRoleWithSystem      func(childComplexity int) int
+		ReplaceNonLeadingSystemRoleWithUser func(childComplexity int) int
 	}
 
 	TriggerBackupPayload struct {
@@ -2892,6 +2895,7 @@ type QueryResolver interface {
 	ProviderQuotaCollectionSettings(ctx context.Context) (*biz.ProviderQuotaCollectionSettings, error)
 	SecuritySettings(ctx context.Context) (*biz.SecuritySettings, error)
 	McpSettings(ctx context.Context) (*biz.MCPSettingsView, error)
+	McpToken(ctx context.Context) (*string, error)
 	ProxyPresets(ctx context.Context) ([]*biz.ProxyPreset, error)
 	UserAgentPassThroughSettings(ctx context.Context) (*UserAgentPassThroughSettings, error)
 	PassThroughSettings(ctx context.Context) (*PassThroughSettings, error)
@@ -6420,6 +6424,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.KeepAliveSettings.UsingServerDefaults(childComplexity), true
 
+	case "MCPSettings.canCopyToken":
+		if e.complexity.MCPSettings.CanCopyToken == nil {
+			break
+		}
+
+		return e.complexity.MCPSettings.CanCopyToken(childComplexity), true
 	case "MCPSettings.enabled":
 		if e.complexity.MCPSettings.Enabled == nil {
 			break
@@ -10698,6 +10708,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.McpSettings(childComplexity), true
+	case "Query.mcpToken":
+		if e.complexity.Query.McpToken == nil {
+			break
+		}
+
+		return e.complexity.Query.McpToken(childComplexity), true
 	case "Query.me":
 		if e.complexity.Query.Me == nil {
 			break
@@ -13153,6 +13169,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.TransformOptions.ReplaceDeveloperRoleWithSystem(childComplexity), true
+	case "TransformOptions.replaceNonLeadingSystemRoleWithUser":
+		if e.complexity.TransformOptions.ReplaceNonLeadingSystemRoleWithUser == nil {
+			break
+		}
+
+		return e.complexity.TransformOptions.ReplaceNonLeadingSystemRoleWithUser(childComplexity), true
 
 	case "TriggerBackupPayload.message":
 		if e.complexity.TriggerBackupPayload.Message == nil {
@@ -30416,6 +30438,8 @@ func (ec *executionContext) fieldContext_ChannelSettings_transformOptions(_ cont
 				return ec.fieldContext_TransformOptions_forceArrayStop(ctx, field)
 			case "replaceDeveloperRoleWithSystem":
 				return ec.fieldContext_TransformOptions_replaceDeveloperRoleWithSystem(ctx, field)
+			case "replaceNonLeadingSystemRoleWithUser":
+				return ec.fieldContext_TransformOptions_replaceNonLeadingSystemRoleWithUser(ctx, field)
 			case "reasoningEffortMapping":
 				return ec.fieldContext_TransformOptions_reasoningEffortMapping(ctx, field)
 			case "injectEmptyToolPlaceholder":
@@ -36057,6 +36081,35 @@ func (ec *executionContext) _MCPSettings_hasToken(ctx context.Context, field gra
 }
 
 func (ec *executionContext) fieldContext_MCPSettings_hasToken(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MCPSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MCPSettings_canCopyToken(ctx context.Context, field graphql.CollectedField, obj *biz.MCPSettingsView) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MCPSettings_canCopyToken,
+		func(ctx context.Context) (any, error) {
+			return obj.CanCopyToken, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MCPSettings_canCopyToken(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "MCPSettings",
 		Field:      field,
@@ -58780,12 +58833,43 @@ func (ec *executionContext) fieldContext_Query_mcpSettings(_ context.Context, fi
 				return ec.fieldContext_MCPSettings_enabled(ctx, field)
 			case "hasToken":
 				return ec.fieldContext_MCPSettings_hasToken(ctx, field)
+			case "canCopyToken":
+				return ec.fieldContext_MCPSettings_canCopyToken(ctx, field)
 			case "tokenPreview":
 				return ec.fieldContext_MCPSettings_tokenPreview(ctx, field)
 			case "updatedAt":
 				return ec.fieldContext_MCPSettings_updatedAt(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type MCPSettings", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_mcpToken(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_mcpToken,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Query().McpToken(ctx)
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_mcpToken(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -70216,6 +70300,35 @@ func (ec *executionContext) fieldContext_TransformOptions_replaceDeveloperRoleWi
 	return fc, nil
 }
 
+func (ec *executionContext) _TransformOptions_replaceNonLeadingSystemRoleWithUser(ctx context.Context, field graphql.CollectedField, obj *objects.TransformOptions) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TransformOptions_replaceNonLeadingSystemRoleWithUser,
+		func(ctx context.Context) (any, error) {
+			return obj.ReplaceNonLeadingSystemRoleWithUser, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TransformOptions_replaceNonLeadingSystemRoleWithUser(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TransformOptions",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _TransformOptions_reasoningEffortMapping(ctx context.Context, field graphql.CollectedField, obj *objects.TransformOptions) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -70548,6 +70661,8 @@ func (ec *executionContext) fieldContext_UpdateMCPSettingsPayload_settings(_ con
 				return ec.fieldContext_MCPSettings_enabled(ctx, field)
 			case "hasToken":
 				return ec.fieldContext_MCPSettings_hasToken(ctx, field)
+			case "canCopyToken":
+				return ec.fieldContext_MCPSettings_canCopyToken(ctx, field)
 			case "tokenPreview":
 				return ec.fieldContext_MCPSettings_tokenPreview(ctx, field)
 			case "updatedAt":
@@ -97523,7 +97638,7 @@ func (ec *executionContext) unmarshalInputTransformOptionsInput(ctx context.Cont
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"forceArrayInstructions", "forceArrayInputs", "forceArrayStop", "replaceDeveloperRoleWithSystem", "reasoningEffortMapping", "injectEmptyToolPlaceholder", "maxImages", "imagePruneBatchSize"}
+	fieldsInOrder := [...]string{"forceArrayInstructions", "forceArrayInputs", "forceArrayStop", "replaceDeveloperRoleWithSystem", "replaceNonLeadingSystemRoleWithUser", "reasoningEffortMapping", "injectEmptyToolPlaceholder", "maxImages", "imagePruneBatchSize"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -97558,6 +97673,13 @@ func (ec *executionContext) unmarshalInputTransformOptionsInput(ctx context.Cont
 				return it, err
 			}
 			it.ReplaceDeveloperRoleWithSystem = data
+		case "replaceNonLeadingSystemRoleWithUser":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("replaceNonLeadingSystemRoleWithUser"))
+			data, err := ec.unmarshalOBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ReplaceNonLeadingSystemRoleWithUser = data
 		case "reasoningEffortMapping":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("reasoningEffortMapping"))
 			data, err := ec.unmarshalOReasoningEffortMappingInput2ᚕgithubᚗcomᚋloopljᚋaxonhubᚋllmᚐReasoningEffortMappingᚄ(ctx, v)
@@ -112036,6 +112158,11 @@ func (ec *executionContext) _MCPSettings(ctx context.Context, sel ast.SelectionS
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "canCopyToken":
+			out.Values[i] = ec._MCPSettings_canCopyToken(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "tokenPreview":
 			out.Values[i] = ec._MCPSettings_tokenPreview(ctx, field, obj)
 		case "updatedAt":
@@ -119846,6 +119973,25 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "mcpToken":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_mcpToken(ctx, field)
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "proxyPresets":
 			field := field
 
@@ -125400,6 +125546,11 @@ func (ec *executionContext) _TransformOptions(ctx context.Context, sel ast.Selec
 			}
 		case "replaceDeveloperRoleWithSystem":
 			out.Values[i] = ec._TransformOptions_replaceDeveloperRoleWithSystem(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "replaceNonLeadingSystemRoleWithUser":
+			out.Values[i] = ec._TransformOptions_replaceNonLeadingSystemRoleWithUser(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

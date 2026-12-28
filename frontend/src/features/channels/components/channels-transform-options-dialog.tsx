@@ -45,6 +45,7 @@ function createTransformOptionsFormSchema(t: (key: string) => string) {
       forceArrayInputs: z.boolean().optional(),
       forceArrayStop: z.boolean().optional(),
       replaceDeveloperRoleWithSystem: z.boolean().optional(),
+      replaceNonLeadingSystemRoleWithUser: z.boolean().optional(),
       injectEmptyToolPlaceholder: z.boolean().optional(),
       reasoningEffortMapping: z
         .array(
@@ -113,6 +114,7 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
       forceArrayInputs: currentRow.settings?.transformOptions?.forceArrayInputs || false,
       forceArrayStop: currentRow.settings?.transformOptions?.forceArrayStop || false,
       replaceDeveloperRoleWithSystem: currentRow.settings?.transformOptions?.replaceDeveloperRoleWithSystem || false,
+      replaceNonLeadingSystemRoleWithUser: currentRow.settings?.transformOptions?.replaceNonLeadingSystemRoleWithUser || false,
       injectEmptyToolPlaceholder: currentRow.settings?.transformOptions?.injectEmptyToolPlaceholder || false,
       reasoningEffortMapping: currentRow.settings?.transformOptions?.reasoningEffortMapping || [],
       maxImages: currentRow.settings?.transformOptions?.maxImages != null ? String(currentRow.settings.transformOptions.maxImages) : '',
@@ -134,6 +136,7 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
         forceArrayInputs: currentRow.settings?.transformOptions?.forceArrayInputs || false,
         forceArrayStop: currentRow.settings?.transformOptions?.forceArrayStop || false,
         replaceDeveloperRoleWithSystem: currentRow.settings?.transformOptions?.replaceDeveloperRoleWithSystem || false,
+        replaceNonLeadingSystemRoleWithUser: currentRow.settings?.transformOptions?.replaceNonLeadingSystemRoleWithUser || false,
         injectEmptyToolPlaceholder: currentRow.settings?.transformOptions?.injectEmptyToolPlaceholder || false,
         reasoningEffortMapping: currentRow.settings?.transformOptions?.reasoningEffortMapping || [],
         maxImages: currentRow.settings?.transformOptions?.maxImages != null ? String(currentRow.settings.transformOptions.maxImages) : '',
@@ -180,6 +183,7 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
         forceArrayInputs: values.forceArrayInputs,
         forceArrayStop: values.forceArrayStop,
         replaceDeveloperRoleWithSystem: values.replaceDeveloperRoleWithSystem,
+        replaceNonLeadingSystemRoleWithUser: values.replaceNonLeadingSystemRoleWithUser,
         injectEmptyToolPlaceholder: values.injectEmptyToolPlaceholder,
       };
       // Empty list is treated as "clear": send [] so the backend removes the mapping.
@@ -308,6 +312,27 @@ export function ChannelsTransformOptionsDialog({ open, onOpenChange, currentRow 
                           </FormLabel>
                           <p className='text-muted-foreground text-xs'>
                             {t('channels.dialogs.fields.transformOptions.replaceDeveloperRoleWithSystem.description')}
+                          </p>
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='replaceNonLeadingSystemRoleWithUser'
+                    render={({ field }) => (
+                      <FormItem className='flex items-center gap-2'>
+                        <FormControl>
+                          <Checkbox checked={field.value || false} onCheckedChange={field.onChange} />
+                        </FormControl>
+                        <div className='space-y-0.5'>
+                          <FormLabel className='cursor-pointer text-sm font-normal'>
+                            {t('channels.dialogs.fields.transformOptions.replaceNonLeadingSystemRoleWithUser.label')}
+                          </FormLabel>
+                          <p className='text-muted-foreground text-xs'>
+                            {t('channels.dialogs.fields.transformOptions.replaceNonLeadingSystemRoleWithUser.description')}
                           </p>
                         </div>
                         <FormMessage />

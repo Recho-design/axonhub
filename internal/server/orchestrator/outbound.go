@@ -771,9 +771,9 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	}
 
 	// Apply channel transform options to create a new request
-	var prunedImages bool
-	llmRequest, prunedImages = applyTransformOptionsWithStatus(llmRequest, candidate.Channel.Settings)
-	p.state.SkipRequestBodyPassThrough = prunedImages
+	var messagesRewritten bool
+	llmRequest, messagesRewritten = applyTransformOptionsWithStatus(llmRequest, candidate.Channel.Settings)
+	p.state.SkipRequestBodyPassThrough = messagesRewritten
 	llmRequest = applyReasoningEffortMapping(llmRequest, candidate.Channel.Settings)
 	llmRequest = applyModelDefaultMaxTokens(llmRequest, candidate, outboundFormat)
 	for _, middleware := range p.outboundLlmRequestMiddlewares {

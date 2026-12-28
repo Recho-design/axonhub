@@ -308,6 +308,7 @@ export const transformOptionsSchema = z.object({
   forceArrayInputs: z.boolean().optional(),
   forceArrayStop: z.boolean().optional(),
   replaceDeveloperRoleWithSystem: z.boolean().optional(),
+  replaceNonLeadingSystemRoleWithUser: z.boolean().optional(),
   injectEmptyToolPlaceholder: z.boolean().optional(),
   reasoningEffortMapping: z.array(reasoningEffortMappingSchema).nullish(),
   maxImages: z.number().int().positive().nullish(),

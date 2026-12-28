@@ -770,6 +770,14 @@ func (r *queryResolver) McpSettings(ctx context.Context) (*biz.MCPSettingsView, 
 	return r.systemService.MCPSettingsView(ctx)
 }
 
+// McpToken is the resolver for the mcpToken field.
+func (r *queryResolver) McpToken(ctx context.Context) (*string, error) {
+	if user, ok := contexts.GetUser(ctx); !ok || user == nil || !scopes.IsDirectOwner(ctx) {
+		return nil, ErrNotOwner
+	}
+	return r.systemService.MCPToken(ctx)
+}
+
 // ProxyPresets is the resolver for the proxyPresets field.
 func (r *queryResolver) ProxyPresets(ctx context.Context) ([]*biz.ProxyPreset, error) {
 	if err := authz.RequireScope(ctx, scopes.ScopeReadSettings); err != nil {

@@ -49,6 +49,8 @@ func TestApplyTransformOptions_ReplaceDeveloperRoleWithSystem(t *testing.T) {
 	require.NotSame(t, req, result)
 	require.Equal(t, "system", result.Messages[0].Role)
 	require.Equal(t, "user", result.Messages[1].Role)
+	_, messagesRewritten := applyTransformOptionsWithStatus(req, settings)
+	require.True(t, messagesRewritten)
 }
 
 func TestApplyTransformOptions_KeepDeveloperRoleWhenDisabled(t *testing.T) {
@@ -319,12 +321,77 @@ func TestReplaceDeveloperRoleWithSystem(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := replaceDeveloperRoleWithSystem(tt.messages)
+			result, replaced := replaceDeveloperRoleWithSystem(tt.messages)
+			if tt.name == "no developer role" || tt.name == "empty messages" {
+				require.False(t, replaced)
+			} else {
+				require.True(t, replaced)
+			}
 			for i, role := range tt.expected {
 				require.Equal(t, role, result[i].Role)
 			}
 		})
 	}
+}
+
+func TestReplaceNonLeadingSystemRoleWithUser(t *testing.T) {
+	cacheControl := &llm.CacheControl{Type: "ephemeral"}
+	messages := []llm.Message{
+		{Role: "SYSTEM"},
+		{Role: "developer"},
+		{Role: "user"},
+		{Role: "assistant"},
+		{Role: "System", Content: llm.MessageContent{Content: lo.ToPtr("tool context")}, CacheControl: cacheControl},
+		{Role: "DEVELOPER"},
+		{Role: "tool"},
+		{Role: "Tool"},
+		{Role: "assistant"},
+	}
+
+	result, replaced := replaceNonLeadingSystemRoleWithUser(messages)
+
+	require.True(t, replaced)
+	require.Equal(t, []string{"SYSTEM", "developer", "user", "assistant", "tool", "Tool", "user", "user", "assistant"}, messageRoles(result))
+	require.Equal(t, cacheControl, result[6].CacheControl)
+	require.Equal(t, "System", messages[4].Role)
+	require.Equal(t, "DEVELOPER", messages[5].Role)
+}
+
+func TestApplyTransformOptions_ReplaceNonLeadingSystemRoleWithUser(t *testing.T) {
+	req := &llm.Request{Messages: []llm.Message{
+		{Role: "developer"},
+		{Role: "user"},
+		{Role: "system"},
+		{Role: "tool"},
+		{Role: "assistant"},
+	}}
+	settings := &objects.ChannelSettings{TransformOptions: objects.TransformOptions{
+		ReplaceDeveloperRoleWithSystem:      true,
+		ReplaceNonLeadingSystemRoleWithUser: true,
+	}}
+
+	result, messagesRewritten := applyTransformOptionsWithStatus(req, settings)
+
+	require.True(t, messagesRewritten)
+	require.Equal(t, []string{"system", "user", "tool", "user", "assistant"}, messageRoles(result.Messages))
+	require.Equal(t, []string{"developer", "user", "system", "tool", "assistant"}, messageRoles(req.Messages))
+}
+
+func TestReplaceNonLeadingSystemRoleWithUser_NoOpPreservesSlice(t *testing.T) {
+	messages := []llm.Message{{Role: "system"}, {Role: "developer"}, {Role: "user"}}
+
+	result, replaced := replaceNonLeadingSystemRoleWithUser(messages)
+
+	require.False(t, replaced)
+	require.Same(t, &messages[0], &result[0])
+}
+
+func messageRoles(messages []llm.Message) []string {
+	roles := make([]string, len(messages))
+	for i, msg := range messages {
+		roles[i] = msg.Role
+	}
+	return roles
 }
 
 func TestApplyTransformOptions_ForceArrayStop(t *testing.T) {

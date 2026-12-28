@@ -138,6 +138,7 @@ const CREATE_CHANNEL_MUTATION = `
           forceArrayInputs
           forceArrayStop
           replaceDeveloperRoleWithSystem
+          replaceNonLeadingSystemRoleWithUser
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
           maxImages
@@ -254,6 +255,7 @@ const DUPLICATE_CHANNEL_MUTATION = `
           forceArrayInputs
           forceArrayStop
           replaceDeveloperRoleWithSystem
+          replaceNonLeadingSystemRoleWithUser
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
           maxImages
@@ -370,6 +372,7 @@ const BULK_CREATE_CHANNELS_MUTATION = `
           forceArrayInputs
           forceArrayStop
           replaceDeveloperRoleWithSystem
+          replaceNonLeadingSystemRoleWithUser
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
           maxImages
@@ -485,6 +488,7 @@ const CHANNEL_FIELDS_FRAGMENT = `
           forceArrayInputs
           forceArrayStop
           replaceDeveloperRoleWithSystem
+          replaceNonLeadingSystemRoleWithUser
           injectEmptyToolPlaceholder
           reasoningEffortMapping { from to }
           maxImages
@@ -740,6 +744,7 @@ const BULK_IMPORT_CHANNELS_MUTATION = `
             forceArrayInputs
             forceArrayStop
             replaceDeveloperRoleWithSystem
+            replaceNonLeadingSystemRoleWithUser
             injectEmptyToolPlaceholder
             reasoningEffortMapping { from to }
             maxImages
@@ -997,6 +1002,7 @@ const BULK_UPDATE_CHANNEL_ORDERING_MUTATION = `
             forceArrayInputs
             forceArrayStop
             replaceDeveloperRoleWithSystem
+            replaceNonLeadingSystemRoleWithUser
             injectEmptyToolPlaceholder
             reasoningEffortMapping { from to }
             maxImages
@@ -1374,6 +1380,7 @@ const CHANNEL_QUERY_FULL_NODE_SELECTION = `
               forceArrayInputs
               forceArrayStop
               replaceDeveloperRoleWithSystem
+              replaceNonLeadingSystemRoleWithUser
               injectEmptyToolPlaceholder
               reasoningEffortMapping { from to }
               maxImages

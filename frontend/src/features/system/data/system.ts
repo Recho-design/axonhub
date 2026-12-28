@@ -1981,9 +1981,16 @@ const MCP_SETTINGS_QUERY = `
     mcpSettings {
       enabled
       hasToken
+      canCopyToken
       tokenPreview
       updatedAt
     }
+  }
+`;
+
+const MCP_TOKEN_QUERY = `
+  query MCPToken {
+    mcpToken
   }
 `;
 
@@ -1993,6 +2000,7 @@ const UPDATE_MCP_SETTINGS_MUTATION = `
       settings {
         enabled
         hasToken
+        canCopyToken
         tokenPreview
         updatedAt
       }
@@ -2004,6 +2012,7 @@ const UPDATE_MCP_SETTINGS_MUTATION = `
 export interface MCPSettings {
   enabled: boolean;
   hasToken: boolean;
+  canCopyToken: boolean;
   tokenPreview?: string | null;
   updatedAt?: string | null;
 }
@@ -2036,6 +2045,20 @@ export function useMCPSettings(options?: { enabled?: boolean }) {
         handleError(error, i18n.t('common.errors.internalServerError'));
         throw error;
       }
+    },
+  });
+}
+
+export function useFetchMCPToken() {
+  const { handleError } = useErrorHandler();
+
+  return useMutation({
+    mutationFn: async () => {
+      const data = await graphqlRequest<{ mcpToken: string | null }>(MCP_TOKEN_QUERY);
+      return data.mcpToken;
+    },
+    onError: (error) => {
+      handleError(error, i18n.t('common.errors.internalServerError'));
     },
   });
 }

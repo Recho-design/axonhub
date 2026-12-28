@@ -123,6 +123,9 @@ type TransformOptions struct {
 	// ReplaceDeveloperRoleWithSystem replaces developer role with system in messages for Bailian compatibility.
 	ReplaceDeveloperRoleWithSystem bool `json:"replaceDeveloperRoleWithSystem"`
 
+	// ReplaceNonLeadingSystemRoleWithUser changes system and developer messages after conversation content begins to user messages.
+	ReplaceNonLeadingSystemRoleWithUser bool `json:"replaceNonLeadingSystemRoleWithUser"`
+
 	// ReasoningEffortMapping maps inbound reasoning_effort values to outbound ones
 	// for non-standard providers. The first entry whose From matches the effort value
 	// wins; values not in the list pass through unchanged.

@@ -1,12 +1,11 @@
-// 职责: 管理内置 MCP Server 的开关、鉴权密钥轮换与客户端接入配置。
+// 职责: 管理内置 MCP Server 的开关、鉴权密钥轮换、按需复制与客户端接入配置。
 // 关联文件:
 //   frontend/src/features/system/data/system.ts
 //   frontend/src/features/system/pages.ts
 //   frontend/src/lib/app-path.ts
+//   frontend/src/lib/clipboard.ts
 //   frontend/src/hooks/usePermissions.ts
 //   frontend/src/components/ai-elements/masked-code-block.tsx
-//   frontend/src/locales/en.json
-//   frontend/src/locales/zh.json
 //   frontend/src/locales/en/system.json
 //   frontend/src/locales/zh-CN/system.json
 // 遵循的 Rules:
@@ -15,11 +14,12 @@
 //   .agents/rules/frontend-ui.md
 // 注意事项:
 //   仅 Owner 可读写；未设置密钥时后端拒绝单独开启，清除密钥时需同步传 enabled: false。
-//   plainToken 仅在生成或设置自定义密码时一次性返回，刷新后不可再查看。
+//   后端对新密钥可逆加密，前端仅在用户点击复制时通过 mcpToken 按需拉取明文且不写入 React Query 缓存，默认脱敏展示；
+//   升级前仅存哈希的旧密钥（canCopyToken=false）不可按需复制，需重新生成或重设一次。
 
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -34,7 +34,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { appPath } from '@/lib/app-path';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { useAuthStore } from '@/stores/authStore';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -60,7 +62,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MaskedCodeBlock, MaskedCodeBlockCopyButton } from '@/components/ai-elements/masked-code-block';
-import { useMCPSettings, useUpdateMCPSettings } from '../data/system';
+import { useFetchMCPToken, useMCPSettings, useUpdateMCPSettings } from '../data/system';
 
 const TOKEN_PLACEHOLDER = '<YOUR_MCP_TOKEN>';
 const MIN_TOKEN_CHARS = 16;
@@ -196,13 +198,26 @@ function MCPSettingsContent() {
   const { isOwner } = usePermissions();
   const query = useMCPSettings();
   const update = useUpdateMCPSettings();
+  const fetchToken = useFetchMCPToken();
 
   const [plainToken, setPlainToken] = useState<string | null>(null);
   const [tokenVisible, setTokenVisible] = useState(true);
+  const [isCurrentTokenCopied, setIsCurrentTokenCopied] = useState(false);
   const [customDialogOpen, setCustomDialogOpen] = useState(false);
   const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [activeClientTab, setActiveClientTab] = useState<ClientTab>('claudeCode');
+
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearCopyTimer = () => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearCopyTimer, []);
 
   const endpoint = useMemo(() => buildMcpEndpoint(), []);
   const snippets = useMemo(() => buildClientSnippets(endpoint, plainToken), [endpoint, plainToken]);
@@ -216,6 +231,20 @@ function MCPSettingsContent() {
     text: plainToken ?? '',
     copyMessage: t('system.mcp.token.copied'),
   });
+
+  const resetCurrentTokenCopyState = () => {
+    clearCopyTimer();
+    setIsCurrentTokenCopied(false);
+  };
+
+  const markCurrentTokenCopied = () => {
+    setIsCurrentTokenCopied(true);
+    clearCopyTimer();
+    copyTimerRef.current = setTimeout(() => {
+      setIsCurrentTokenCopied(false);
+      copyTimerRef.current = null;
+    }, 2000);
+  };
 
   if (!isOwner) {
     return (
@@ -264,6 +293,7 @@ function MCPSettingsContent() {
         onSuccess: (payload) => {
           setPlainToken(payload.plainToken ?? null);
           setTokenVisible(true);
+          resetCurrentTokenCopyState();
           setRegenerateDialogOpen(false);
         },
       }
@@ -277,6 +307,7 @@ function MCPSettingsContent() {
         onSuccess: (payload) => {
           setPlainToken(payload.plainToken ?? token);
           setTokenVisible(true);
+          resetCurrentTokenCopyState();
           setCustomDialogOpen(false);
         },
       }
@@ -289,10 +320,38 @@ function MCPSettingsContent() {
       {
         onSuccess: () => {
           setPlainToken(null);
+          resetCurrentTokenCopyState();
           setClearDialogOpen(false);
         },
       }
     );
+  };
+
+  const handleCopyCurrentToken = async () => {
+    if (!settings.hasToken || !settings.canCopyToken || fetchToken.isPending) return;
+
+    let tokenToCopy = plainToken;
+    if (!tokenToCopy) {
+      try {
+        tokenToCopy = await fetchToken.mutateAsync();
+      } catch {
+        return;
+      }
+      if (!tokenToCopy) {
+        toast.error(t('system.mcp.token.unavailable'));
+        return;
+      }
+      setTokenVisible(false);
+      setPlainToken(tokenToCopy);
+    }
+
+    try {
+      await copyTextToClipboard(tokenToCopy);
+      toast.success(t('system.mcp.token.copied'));
+      markCurrentTokenCopied();
+    } catch {
+      toast.error(t('common.errors.copyFailed'));
+    }
   };
 
   return (
@@ -368,14 +427,21 @@ function MCPSettingsContent() {
           <div className='space-y-1'>
             <h4 className='text-sm font-semibold'>{t('system.mcp.token.title')}</h4>
             {settings.hasToken ? (
-              <div className='flex flex-wrap items-center gap-x-4 gap-y-1 text-xs'>
-                <code className='bg-muted rounded px-2 py-0.5 font-mono text-xs' data-testid='mcp-token-preview'>
-                  {settings.tokenPreview || '••••••••'}
-                </code>
-                {formattedUpdatedAt && (
-                  <span className='text-muted-foreground font-mono tabular-nums'>
-                    {t('system.mcp.token.updatedAt', { time: formattedUpdatedAt })}
-                  </span>
+              <div className='space-y-1'>
+                <div className='flex flex-wrap items-center gap-x-4 gap-y-1 text-xs'>
+                  <code className='bg-muted rounded px-2 py-0.5 font-mono text-xs' data-testid='mcp-token-preview'>
+                    {settings.tokenPreview || '••••••••'}
+                  </code>
+                  {formattedUpdatedAt && (
+                    <span className='text-muted-foreground font-mono tabular-nums'>
+                      {t('system.mcp.token.updatedAt', { time: formattedUpdatedAt })}
+                    </span>
+                  )}
+                </div>
+                {!settings.canCopyToken && (
+                  <p className='text-muted-foreground text-xs' data-testid='mcp-legacy-token-hint'>
+                    {t('system.mcp.token.legacyCopyHint')}
+                  </p>
                 )}
               </div>
             ) : (
@@ -386,6 +452,25 @@ function MCPSettingsContent() {
           </div>
 
           <div className='flex flex-wrap items-center gap-2'>
+            {settings.hasToken && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={!settings.canCopyToken || fetchToken.isPending || update.isPending}
+                onClick={() => void handleCopyCurrentToken()}
+                data-testid='mcp-copy-current-token'
+              >
+                {fetchToken.isPending ? (
+                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                ) : isCurrentTokenCopied ? (
+                  <Check className='mr-2 h-4 w-4 text-emerald-600' />
+                ) : (
+                  <Copy className='mr-2 h-4 w-4' />
+                )}
+                {t(isCurrentTokenCopied ? 'system.mcp.actions.copied' : 'system.mcp.actions.copyToken')}
+              </Button>
+            )}
             {settings.hasToken ? (
               <AlertDialog open={regenerateDialogOpen} onOpenChange={setRegenerateDialogOpen}>
                 <AlertDialogTrigger asChild>
@@ -476,7 +561,7 @@ function MCPSettingsContent() {
           </div>
         </div>
 
-        {/* 一次性明文密钥展示 */}
+        {/* 已加载明文密钥展示 */}
         {plainToken && (
           <div
             role='status'
@@ -485,7 +570,7 @@ function MCPSettingsContent() {
           >
             <div className='flex items-start gap-2.5 text-sm text-amber-900 dark:text-amber-200'>
               <AlertTriangle className='mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
-              <span>{t('system.mcp.token.onceWarning')}</span>
+              <span>{t('system.mcp.token.loadedHint')}</span>
             </div>
             <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
               <code
@@ -576,7 +661,9 @@ function MCPSettingsContent() {
         </Tabs>
 
         {!plainToken && settings.hasToken && (
-          <p className='text-muted-foreground text-xs'>{t('system.mcp.connect.placeholderHint')}</p>
+          <p className='text-muted-foreground text-xs'>
+            {t(settings.canCopyToken ? 'system.mcp.connect.copyToEmbedHint' : 'system.mcp.connect.placeholderHint')}
+          </p>
         )}
       </section>
 

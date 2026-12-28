@@ -516,6 +516,8 @@
   "channels.dialogs.fields.transformOptions.forceArrayStop.description": "Always send stop sequences as an array",
   "channels.dialogs.fields.transformOptions.replaceDeveloperRoleWithSystem.label": "Replace developer role with system",
   "channels.dialogs.fields.transformOptions.replaceDeveloperRoleWithSystem.description": "Replace developer role with system before sending requests for channels that do not support the developer role",
+  "channels.dialogs.fields.transformOptions.replaceNonLeadingSystemRoleWithUser.label": "Replace non-leading system/developer role with user",
+  "channels.dialogs.fields.transformOptions.replaceNonLeadingSystemRoleWithUser.description": "For models or proxies that only allow system instructions at the beginning (e.g. Gemini via OpenAI-compatible channels). Keeps leading system/developer messages intact, converts mid/late-conversation system/developer messages to user, and defers them past consecutive tool results when needed.",
   "channels.dialogs.fields.transformOptions.injectEmptyToolPlaceholder.label": "Inject placeholder for parameterless tools",
   "channels.dialogs.fields.transformOptions.injectEmptyToolPlaceholder.description": "Compatible with legacy proxies that convert parameterless tools to null (e.g., \"expected record, received null\"). When enabled, injects an optional placeholder parameter into parameterless tools, altering the request body and potentially reducing prompt cache hits.",
   "channels.dialogs.fields.transformOptions.reasoningEffortMapping.label": "reasoning_effort mapping",

@@ -180,6 +180,11 @@ deploy_dev.sh
 # mygo update signing key. The public key lives in cmd/axonhub-desktop/mygo.config.ts.
 mygo-update.key
 
+# Project-local OpenCode MCP config (contains local secrets/endpoints)
+opencode.json
+opencode.jsonc
+.opencode/
+
 docs/superpowers/
 docs/superpowers/**
 superpowers/

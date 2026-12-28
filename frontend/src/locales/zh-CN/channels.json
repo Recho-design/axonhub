@@ -513,6 +513,8 @@
   "channels.dialogs.fields.transformOptions.forceArrayStop.description": "强制将停止序列以数组格式发送给上游",
   "channels.dialogs.fields.transformOptions.replaceDeveloperRoleWithSystem.label": "将 developer 角色替换为 system",
   "channels.dialogs.fields.transformOptions.replaceDeveloperRoleWithSystem.description": "用于不支持 developer 角色的渠道，发送请求前将 developer 角色替换为 system",
+  "channels.dialogs.fields.transformOptions.replaceNonLeadingSystemRoleWithUser.label": "将非首段 system/developer 角色替换为 user",
+  "channels.dialogs.fields.transformOptions.replaceNonLeadingSystemRoleWithUser.description": "用于仅允许开头包含系统消息的模型或反代（如经 OpenAI 协议接入的 Gemini）。开启后保留开头连续的 system/developer 消息，将对话中后段的 system/developer 转为 user；若紧跟工具返回消息，则顺延至该组工具返回之后。",
   "channels.dialogs.fields.transformOptions.injectEmptyToolPlaceholder.label": "无参工具注入占位参数",
   "channels.dialogs.fields.transformOptions.injectEmptyToolPlaceholder.description": "兼容会把空参数工具转成 null 的老旧反代（如报错 expected record, received null）。开启后为无参工具注入一个可选占位参数，会改变请求体并可能降低提示词缓存命中。",
   "channels.dialogs.fields.transformOptions.reasoningEffortMapping.label": "reasoning_effort 映射",

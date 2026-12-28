@@ -4,6 +4,7 @@
 //   internal/server/biz/channel.go
 //   internal/ent/channel.go
 // 注意事项: 仅在锁定并核对名称后跳过软删除；设置只允许更新明确列出的字段。
+//   OverrideOperation 内含自递归 Condition，必须用 []object 接收并运行期解码，避免 mcp.AddTool 生成 JSON Schema 时 panic。
 
 package mcp
 
@@ -12,6 +13,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"entgo.io/ent/dialect/sql"
@@ -22,6 +24,8 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 type channelFilter struct {
@@ -40,7 +44,7 @@ type createChannel struct {
 	Type    string  `json:"type" jsonschema:"Supported channel provider type"`
 	BaseURL *string `json:"base_url,omitempty" jsonschema:"Provider API base URL"`
 	ChannelSecrets
-	Settings         *channelSettings `json:"settings,omitempty" jsonschema:"Initial model mapping settings"`
+	Settings         *channelSettings `json:"settings,omitempty" jsonschema:"Initial model mappings, transform options, header and body override operations, and request body pass-through settings"`
 	SupportedModels  []string         `json:"supported_models,omitempty" jsonschema:"Provider model IDs"`
 	Tags             []string         `json:"tags,omitempty" jsonschema:"Channel tags"`
 	OrderingWeight   *int             `json:"ordering_weight,omitempty" jsonschema:"Routing order weight"`
@@ -58,7 +62,7 @@ type updateChannel struct {
 	OrderingWeight   *int             `json:"ordering_weight,omitempty" jsonschema:"New routing weight"`
 	DefaultTestModel *string          `json:"default_test_model,omitempty" jsonschema:"New health-check model"`
 	Remark           *string          `json:"remark,omitempty" jsonschema:"New administrator note"`
-	Settings         *channelSettings `json:"settings,omitempty" jsonschema:"Patch only specified model mapping settings"`
+	Settings         *channelSettings `json:"settings,omitempty" jsonschema:"Patch only specified model mappings, transform options, override operations, and request body pass-through settings"`
 }
 type deleteChannel struct {
 	ID          int    `json:"channel_id" jsonschema:"Channel numeric ID"`
@@ -101,19 +105,41 @@ func (in ChannelSecrets) parse() (*objects.ChannelCredentials, error) {
 }
 
 type channelSettings struct {
-	Mappings     []objects.ModelMapping `json:"model_mappings,omitempty" jsonschema:"Replacement mappings with from and to model names"`
-	Prefix       *string                `json:"extra_model_prefix,omitempty" jsonschema:"Alternate model prefix"`
-	HideOriginal *bool                  `json:"hide_original_models,omitempty" jsonschema:"Hide original names"`
-	HideMapped   *bool                  `json:"hide_mapped_models,omitempty" jsonschema:"Hide mapped names"`
-	Lowercase    *bool                  `json:"lowercase_model_id,omitempty" jsonschema:"Match lowercase model IDs"`
+	Mappings                 []objects.ModelMapping   `json:"model_mappings,omitempty" jsonschema:"Replacement mappings with from and to model names"`
+	Prefix                   *string                  `json:"extra_model_prefix,omitempty" jsonschema:"Alternate model prefix"`
+	HideOriginal             *bool                    `json:"hide_original_models,omitempty" jsonschema:"Hide original names"`
+	HideMapped               *bool                    `json:"hide_mapped_models,omitempty" jsonschema:"Hide mapped names"`
+	Lowercase                *bool                    `json:"lowercase_model_id,omitempty" jsonschema:"Match lowercase model IDs"`
+	TransformOptions         *channelTransformOptions `json:"transform_options,omitempty" jsonschema:"Patch only specified transform options"`
+	HeaderOverrideOperations []object                 `json:"header_override_operations,omitempty" jsonschema:"Replace header override operations (pass empty array [] to clear). Each item uses OverrideOperation JSON shape (op, path, from, to, value, condition, when)."`
+	BodyOverrideOperations   []object                 `json:"body_override_operations,omitempty" jsonschema:"Replace body override operations (pass empty array [] to clear). Each item uses OverrideOperation JSON shape (op, path, from, to, value, condition, when, match, index, splat)."`
+	PassThroughBody          *bool                    `json:"pass_through_body,omitempty" jsonschema:"Force enable or disable raw request body pass-through for this channel"`
+	InheritPassThroughBody   *bool                    `json:"inherit_pass_through_body,omitempty" jsonschema:"Set true to clear channel-level pass_through_body override and inherit global setting"`
 }
 
-func (in *channelSettings) merge(s *objects.ChannelSettings) *objects.ChannelSettings {
+type channelTransformOptions struct {
+	ForceArrayInstructions              *bool                        `json:"force_array_instructions,omitempty"`
+	ForceArrayInputs                    *bool                        `json:"force_array_inputs,omitempty"`
+	ForceArrayStop                      *bool                        `json:"force_array_stop,omitempty"`
+	ReplaceDeveloperRoleWithSystem      *bool                        `json:"replace_developer_role_with_system,omitempty"`
+	ReplaceNonLeadingSystemRoleWithUser *bool                        `json:"replace_non_leading_system_role_with_user,omitempty"`
+	InjectEmptyToolPlaceholder          *bool                        `json:"inject_empty_tool_placeholder,omitempty"`
+	ReasoningEffortMapping              []llm.ReasoningEffortMapping `json:"reasoning_effort_mapping,omitempty"`
+	MaxImages                           *int                         `json:"max_images,omitempty"`
+	ClearMaxImages                      *bool                        `json:"clear_max_images,omitempty"`
+	ImagePruneBatchSize                 *int                         `json:"image_prune_batch_size,omitempty"`
+	ClearImagePruneBatchSize            *bool                        `json:"clear_image_prune_batch_size,omitempty"`
+}
+
+func (in *channelSettings) merge(s *objects.ChannelSettings) (*objects.ChannelSettings, error) {
 	if in == nil {
-		return nil
+		return nil, nil
 	}
 	if s == nil {
 		s = &objects.ChannelSettings{}
+	}
+	if in.PassThroughBody != nil && in.InheritPassThroughBody != nil && *in.InheritPassThroughBody {
+		return nil, problem("pass_through_body cannot be combined with inherit_pass_through_body=true")
 	}
 	if in.Mappings != nil {
 		s.ModelMappings = in.Mappings
@@ -130,7 +156,103 @@ func (in *channelSettings) merge(s *objects.ChannelSettings) *objects.ChannelSet
 	if in.Lowercase != nil {
 		s.LowercaseModelID = *in.Lowercase
 	}
-	return s
+	if in.HeaderOverrideOperations != nil {
+		ops, err := decodeChannelOverrideOperations(in.HeaderOverrideOperations, "header_override_operations", true)
+		if err != nil {
+			return nil, err
+		}
+		s.HeaderOverrideOperations, s.OverrideHeaders = ops, nil
+	}
+	if in.BodyOverrideOperations != nil {
+		ops, err := decodeChannelOverrideOperations(in.BodyOverrideOperations, "body_override_operations", false)
+		if err != nil {
+			return nil, err
+		}
+		s.BodyOverrideOperations, s.OverrideParameters = ops, ""
+	}
+	if in.PassThroughBody != nil {
+		s.PassThroughBody = in.PassThroughBody
+	} else if in.InheritPassThroughBody != nil && *in.InheritPassThroughBody {
+		s.PassThroughBody = nil
+	}
+	if err := in.TransformOptions.apply(&s.TransformOptions); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (in *channelTransformOptions) apply(options *objects.TransformOptions) error {
+	if in == nil {
+		return nil
+	}
+	if in.ClearMaxImages != nil && *in.ClearMaxImages && in.MaxImages != nil {
+		return problem("clear_max_images cannot be combined with max_images")
+	}
+	if in.ClearImagePruneBatchSize != nil && *in.ClearImagePruneBatchSize && in.ImagePruneBatchSize != nil {
+		return problem("clear_image_prune_batch_size cannot be combined with image_prune_batch_size")
+	}
+	if in.ForceArrayInstructions != nil {
+		options.ForceArrayInstructions = *in.ForceArrayInstructions
+	}
+	if in.ForceArrayInputs != nil {
+		options.ForceArrayInputs = *in.ForceArrayInputs
+	}
+	if in.ForceArrayStop != nil {
+		options.ForceArrayStop = *in.ForceArrayStop
+	}
+	if in.ReplaceDeveloperRoleWithSystem != nil {
+		options.ReplaceDeveloperRoleWithSystem = *in.ReplaceDeveloperRoleWithSystem
+	}
+	if in.ReplaceNonLeadingSystemRoleWithUser != nil {
+		options.ReplaceNonLeadingSystemRoleWithUser = *in.ReplaceNonLeadingSystemRoleWithUser
+	}
+	if in.InjectEmptyToolPlaceholder != nil {
+		options.InjectEmptyToolPlaceholder = *in.InjectEmptyToolPlaceholder
+	}
+	if in.ReasoningEffortMapping != nil {
+		options.ReasoningEffortMapping = in.ReasoningEffortMapping
+	}
+	if in.ImagePruneBatchSize != nil {
+		options.ImagePruneBatchSize = in.ImagePruneBatchSize
+	}
+	if in.MaxImages != nil {
+		options.MaxImages = in.MaxImages
+	}
+	if in.ClearMaxImages != nil && *in.ClearMaxImages {
+		options.MaxImages, options.ImagePruneBatchSize = nil, nil
+	}
+	if in.ClearImagePruneBatchSize != nil && *in.ClearImagePruneBatchSize {
+		options.ImagePruneBatchSize = nil
+	}
+	return nil
+}
+
+const redactedPlaceholder = "[redacted]"
+
+func decodeChannelOverrideOperations(raw []object, field string, checkHeaderValue bool) ([]objects.OverrideOperation, error) {
+	ops := make([]objects.OverrideOperation, 0, len(raw))
+	for i, item := range raw {
+		if item == nil {
+			return nil, problem("override operation at index " + strconv.Itoa(i) + " cannot be null")
+		}
+		var op objects.OverrideOperation
+		if err := decodeObject(item, &op); err != nil {
+			return nil, err
+		}
+		if checkHeaderValue && (op.Op == objects.OverrideOpSet || op.Op == objects.OverrideOpSetIfAbsent) && isSensitiveOverrideHeader(op.Path) && op.Value == redactedPlaceholder {
+			return nil, problem("cannot write redacted placeholder to sensitive header " + op.Path + "; supply the real value or omit " + field)
+		}
+		if hasRedactedSensitiveCondition(op.When) {
+			return nil, problem("cannot write redacted placeholder in sensitive request_header condition; supply the real value or omit " + field)
+		}
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+func isSensitiveOverrideHeader(name string) bool {
+	lower := strings.ToLower(name)
+	return httpclient.IsSensitiveHeader(name) || strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "credential")
 }
 
 func (h *Handler) channelTools(s *mcp.Server) {
@@ -190,11 +312,15 @@ func (h *Handler) createChannel(ctx context.Context, in createChannel) (object, 
 	if in.SupportedModels == nil {
 		in.SupportedModels = []string{}
 	}
+	settings, err := in.Settings.merge(nil)
+	if err != nil {
+		return nil, err
+	}
 	var row *ent.Channel
 	err = h.Channels.RunInTransaction(ctx, func(ctx context.Context) error {
 		var err error
 		row, err = h.Channels.CreateChannel(ctx, ent.CreateChannelInput{Name: in.Name, Type: channel.Type(in.Type), BaseURL: in.BaseURL,
-			Credentials: *cred, SupportedModels: in.SupportedModels, Tags: in.Tags, Settings: in.Settings.merge(nil), DefaultTestModel: in.DefaultTestModel, Remark: in.Remark})
+			Credentials: *cred, SupportedModels: in.SupportedModels, Tags: in.Tags, Settings: settings, DefaultTestModel: in.DefaultTestModel, Remark: in.Remark})
 		if err == nil && in.OrderingWeight != nil {
 			row, err = h.Channels.UpdateChannel(ctx, row.ID, &ent.UpdateChannelInput{OrderingWeight: in.OrderingWeight})
 		}
@@ -241,7 +367,10 @@ func (h *Handler) updateChannel(ctx context.Context, in updateChannel) (object, 
 			if err != nil {
 				return err
 			}
-			patch.Settings = in.Settings.merge(existing.Settings)
+			patch.Settings, err = in.Settings.merge(existing.Settings)
+			if err != nil {
+				return err
+			}
 		}
 		var err error
 		row, err = h.Channels.UpdateChannel(ctx, in.ID, patch)
@@ -373,11 +502,95 @@ func channelDetail(c *ent.Channel) object {
 		settings := *c.Settings
 		settings.Proxy = nil
 		settings.ProviderQuota = nil
+		if len(settings.HeaderOverrideOperations) == 0 && len(settings.OverrideHeaders) > 0 {
+			settings.HeaderOverrideOperations = objects.HeaderEntriesToOverrideOperations(settings.OverrideHeaders)
+		}
+		if len(settings.BodyOverrideOperations) == 0 && settings.OverrideParameters != "" {
+			if ops, err := objects.ParseOverrideOperations(settings.OverrideParameters); err == nil {
+				settings.BodyOverrideOperations = ops
+			}
+		}
 		settings.OverrideHeaders = nil
 		settings.OverrideParameters = ""
-		settings.BodyOverrideOperations = nil
-		settings.HeaderOverrideOperations = nil
+		settings.HeaderOverrideOperations = redactOverrideOperations(settings.HeaderOverrideOperations, true)
+		settings.BodyOverrideOperations = redactOverrideOperations(settings.BodyOverrideOperations, false)
 		out["settings"] = settings
 	}
 	return out
+}
+
+func redactOverrideOperations(ops []objects.OverrideOperation, redactHeaderValue bool) []objects.OverrideOperation {
+	if len(ops) == 0 {
+		return ops
+	}
+	data, err := json.Marshal(ops)
+	if err != nil {
+		return nil
+	}
+	var copied []objects.OverrideOperation
+	if err := json.Unmarshal(data, &copied); err != nil {
+		return nil
+	}
+	for i := range copied {
+		op := &copied[i]
+		if redactHeaderValue && isSensitiveHeaderOperation(*op) {
+			op.Value = redactedPlaceholder
+		}
+		redactSensitiveCondition(op.When)
+	}
+	return copied
+}
+
+func isSensitiveHeaderOperation(op objects.OverrideOperation) bool {
+	if op.Value == "" {
+		return false
+	}
+	if isSensitiveOverrideHeader(op.Path) {
+		return true
+	}
+	return (op.Op == objects.OverrideOpRename || op.Op == objects.OverrideOpCopy) &&
+		(isSensitiveOverrideHeader(op.From) || isSensitiveOverrideHeader(op.To))
+}
+
+func isSensitiveConditionHeader(field string) bool {
+	trimmed := strings.TrimSpace(field)
+	if !strings.HasPrefix(trimmed, objects.ModelAssociationConditionFieldRequestHeaderPrefix) {
+		return false
+	}
+	return isSensitiveOverrideHeader(strings.TrimPrefix(trimmed, objects.ModelAssociationConditionFieldRequestHeaderPrefix))
+}
+
+func redactSensitiveCondition(c *objects.Condition) {
+	if c == nil {
+		return
+	}
+	if c.Type == objects.ConditionTypeGroup {
+		for i := range c.Conditions {
+			redactSensitiveCondition(&c.Conditions[i])
+		}
+		return
+	}
+	if isSensitiveConditionHeader(c.Field) && c.Value != nil {
+		c.Value = redactedPlaceholder
+	}
+}
+
+func hasRedactedSensitiveCondition(c *objects.Condition) bool {
+	if c == nil {
+		return false
+	}
+	if c.Type == objects.ConditionTypeGroup {
+		for i := range c.Conditions {
+			if hasRedactedSensitiveCondition(&c.Conditions[i]) {
+				return true
+			}
+		}
+		return false
+	}
+	if isSensitiveConditionHeader(c.Field) {
+		if s, isStr := c.Value.(string); isStr && s == redactedPlaceholder {
+			return true
+		}
+	}
+	return false
 }

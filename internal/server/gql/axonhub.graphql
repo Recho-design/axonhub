@@ -64,6 +64,7 @@ type TransformOptions {
   forceArrayInputs: Boolean!
   forceArrayStop: Boolean!
   replaceDeveloperRoleWithSystem: Boolean!
+  replaceNonLeadingSystemRoleWithUser: Boolean!
   reasoningEffortMapping: [ReasoningEffortMapping!]
   injectEmptyToolPlaceholder: Boolean!
   maxImages: Int
@@ -89,6 +90,7 @@ input TransformOptionsInput {
   forceArrayInputs: Boolean
   forceArrayStop: Boolean
   replaceDeveloperRoleWithSystem: Boolean
+  replaceNonLeadingSystemRoleWithUser: Boolean
   reasoningEffortMapping: [ReasoningEffortMappingInput!]
   injectEmptyToolPlaceholder: Boolean
   maxImages: Int

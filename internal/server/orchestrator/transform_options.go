@@ -19,7 +19,7 @@ func applyTransformOptions(req *llm.Request, channelSettings *objects.ChannelSet
 }
 
 // applyTransformOptionsWithStatus applies channel transform options and reports
-// whether historical images were actually pruned from the message list.
+// whether message content or roles were rewritten, requiring request-body pass-through to be skipped.
 func applyTransformOptionsWithStatus(req *llm.Request, channelSettings *objects.ChannelSettings) (*llm.Request, bool) {
 	if channelSettings == nil {
 		return req, false
@@ -32,6 +32,7 @@ func applyTransformOptionsWithStatus(req *llm.Request, channelSettings *objects.
 		!transformOptions.ForceArrayInputs &&
 		!transformOptions.ForceArrayStop &&
 		!transformOptions.ReplaceDeveloperRoleWithSystem &&
+		!transformOptions.ReplaceNonLeadingSystemRoleWithUser &&
 		!transformOptions.InjectEmptyToolPlaceholder &&
 		!hasMaxImages {
 		return req, false
@@ -54,6 +55,7 @@ func applyTransformOptionsWithStatus(req *llm.Request, channelSettings *objects.
 		!transformOptions.ForceArrayInputs &&
 		!transformOptions.ForceArrayStop &&
 		!transformOptions.ReplaceDeveloperRoleWithSystem &&
+		!transformOptions.ReplaceNonLeadingSystemRoleWithUser &&
 		!transformOptions.InjectEmptyToolPlaceholder &&
 		!prunedImages {
 		return req, false
@@ -90,11 +92,19 @@ func applyTransformOptionsWithStatus(req *llm.Request, channelSettings *objects.
 		}
 	}
 
+	messagesRewritten := prunedImages
 	if transformOptions.ReplaceDeveloperRoleWithSystem {
-		newReq.Messages = replaceDeveloperRoleWithSystem(newReq.Messages)
+		var replaced bool
+		newReq.Messages, replaced = replaceDeveloperRoleWithSystem(newReq.Messages)
+		messagesRewritten = messagesRewritten || replaced
+	}
+	if transformOptions.ReplaceNonLeadingSystemRoleWithUser {
+		var replaced bool
+		newReq.Messages, replaced = replaceNonLeadingSystemRoleWithUser(newReq.Messages)
+		messagesRewritten = messagesRewritten || replaced
 	}
 
-	return &newReq, prunedImages
+	return &newReq, messagesRewritten
 }
 
 // applyModelDefaultMaxTokens copies the catalog model output limit onto the
@@ -184,9 +194,9 @@ func forceArrayStop(stop *llm.Stop) *llm.Stop {
 }
 
 // replaceDeveloperRoleWithSystem replaces developer role with system in messages.
-func replaceDeveloperRoleWithSystem(messages []llm.Message) []llm.Message {
+func replaceDeveloperRoleWithSystem(messages []llm.Message) ([]llm.Message, bool) {
 	if len(messages) == 0 {
-		return messages
+		return messages, false
 	}
 
 	replaced := false
@@ -202,10 +212,73 @@ func replaceDeveloperRoleWithSystem(messages []llm.Message) []llm.Message {
 	}
 
 	if !replaced {
-		return messages
+		return messages, false
 	}
 
-	return result
+	return result, true
+}
+
+// replaceNonLeadingSystemRoleWithUser changes system/developer messages after
+// conversation content begins while keeping tool responses adjacent to their calls.
+func replaceNonLeadingSystemRoleWithUser(messages []llm.Message) ([]llm.Message, bool) {
+	if len(messages) == 0 {
+		return messages, false
+	}
+
+	result := make([]llm.Message, 0, len(messages))
+	var deferred []llm.Message
+	hasEncounteredConversation := false
+	replaced := false
+
+	for i, msg := range messages {
+		if isSystemOrDeveloperRole(msg.Role) {
+			if !hasEncounteredConversation {
+				result = append(result, msg)
+				continue
+			}
+
+			msg.Role = "user"
+			replaced = true
+			if nextNonSystemRoleIsTool(messages, i) {
+				deferred = append(deferred, msg)
+				continue
+			}
+			result = append(result, msg)
+			continue
+		}
+
+		hasEncounteredConversation = true
+		result = append(result, msg)
+		if len(deferred) > 0 && strings.EqualFold(msg.Role, "tool") && !nextNonSystemRoleIsTool(messages, i) {
+			result = append(result, deferred...)
+			deferred = deferred[:0]
+		}
+	}
+
+	if !replaced {
+		return messages, false
+	}
+	if len(deferred) > 0 {
+		result = append(result, deferred...)
+	}
+
+	return result, true
+}
+
+func isSystemOrDeveloperRole(role string) bool {
+	return strings.EqualFold(role, "system") || strings.EqualFold(role, "developer")
+}
+
+func nextNonSystemRoleIsTool(messages []llm.Message, index int) bool {
+	for i := index + 1; i < len(messages); i++ {
+		if isSystemOrDeveloperRole(messages[i].Role) {
+			continue
+		}
+
+		return strings.EqualFold(messages[i].Role, "tool")
+	}
+
+	return false
 }
 
 const prunedImagePlaceholderText = "[Image removed: earlier image omitted]"
