@@ -144,9 +144,7 @@ func (s *RoundRobinStrategy) calculateScoreComponents(metrics *biz.AggregatedMet
 	return s.maxScore / (1 + effectiveCount/roundRobinScalingFactor), effectiveCount
 }
 
-// RoundRobinHealthStrategy pushes repeatedly failing channels behind healthy
-// round-robin candidates. It is intentionally only used by the round-robin
-// top-level strategy so adaptive balancing can keep its softer ErrorAware scoring.
+// RoundRobinHealthStrategy checks the current model against the policy's cooldown threshold.
 type RoundRobinHealthStrategy struct {
 	failureThreshold    int64
 	failureCooldown     time.Duration
@@ -155,9 +153,17 @@ type RoundRobinHealthStrategy struct {
 }
 
 func NewRoundRobinHealthStrategy() *RoundRobinHealthStrategy {
+	return NewHealthFilterStrategy(roundRobinFailureThreshold, roundRobinHealthCooldown)
+}
+
+func NewFailoverHealthStrategy() *RoundRobinHealthStrategy {
+	return NewHealthFilterStrategy(1, roundRobinHealthCooldown)
+}
+
+func NewHealthFilterStrategy(failureThreshold int64, cooldown time.Duration) *RoundRobinHealthStrategy {
 	return &RoundRobinHealthStrategy{
-		failureThreshold:    roundRobinFailureThreshold,
-		failureCooldown:     roundRobinHealthCooldown,
+		failureThreshold:    failureThreshold,
+		failureCooldown:     cooldown,
 		unhealthyPenalty:    rateLimitExhaustedScore,
 		metricsErrorPenalty: 0,
 	}
@@ -216,11 +222,8 @@ func (s *RoundRobinHealthStrategy) Name() string {
 	return "RoundRobinHealth"
 }
 
-// IsUnhealthy reports whether the channel has failed repeatedly within the
-// cooldown. Missing metrics count as healthy. The snapshot carries the
-// candidate's first-model health when per-model metrics are available, so this
-// also answers "is this candidate's retry list exhausted" for model-aware
-// providers.
+// IsUnhealthy checks the current target's failure streak inside the cooldown.
+// Missing metrics count as healthy.
 func (s *RoundRobinHealthStrategy) IsUnhealthy(metrics *biz.AggregatedMetrics) bool {
 	if metrics == nil || metrics.ConsecutiveFailures < s.failureThreshold {
 		return false

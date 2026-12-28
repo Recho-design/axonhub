@@ -25,9 +25,14 @@ type modelCircuitBreakerTracker struct {
 	outbound            *PersistentOutboundTransformer
 	modelCircuitBreaker *biz.ModelCircuitBreaker
 
-	probeActive    bool
-	probeChannelID int
-	probeModelID   string
+	probeActive      bool
+	probeChannelID   int
+	probeModelID     string
+	attemptChannelID int
+	attemptModelID   string
+	attemptSeq       uint64
+	streamOwned      bool
+	finished         bool
 }
 
 func (m *modelCircuitBreakerTracker) Name() string {
@@ -35,26 +40,25 @@ func (m *modelCircuitBreakerTracker) Name() string {
 }
 
 func (m *modelCircuitBreakerTracker) OnOutboundRawRequest(ctx context.Context, request *httpclient.Request) (*httpclient.Request, error) {
-	if m.outbound == nil || m.outbound.state == nil ||
-		m.outbound.state.RoutingPolicy.LoadBalancerStrategy != biz.LoadBalancerStrategyCircuitBreaker ||
-		m.modelCircuitBreaker == nil {
+	if !m.shouldTrack() {
 		return request, nil
 	}
 
-	channel := m.outbound.GetCurrentChannel()
-	modelID := m.outbound.GetRequestedModel()
-	if channel == nil || modelID == "" {
+	m.captureAttempt()
+	channelID, modelID := m.attemptChannelID, m.attemptModelID
+	if channelID == 0 || modelID == "" {
 		return request, nil
 	}
+	m.outbound.circuit = m
 
-	stats := m.modelCircuitBreaker.GetModelCircuitBreakerStats(ctx, channel.ID, modelID)
+	stats := m.modelCircuitBreaker.GetModelCircuitBreakerStats(ctx, channelID, modelID)
 	if stats == nil || stats.State != biz.StateOpen {
 		return request, nil
 	}
 
-	if !m.modelCircuitBreaker.TryBeginProbe(ctx, channel.ID, modelID) {
+	if !m.modelCircuitBreaker.TryBeginProbe(ctx, channelID, modelID) {
 		log.Debug(ctx, "skipping candidate by circuit breaker: probe conditions not met or another probe in progress",
-			log.Int("channel_id", channel.ID),
+			log.Int("channel_id", channelID),
 			log.String("model_id", modelID),
 		)
 
@@ -62,26 +66,41 @@ func (m *modelCircuitBreakerTracker) OnOutboundRawRequest(ctx context.Context, r
 	}
 
 	m.probeActive = true
-	m.probeChannelID = channel.ID
+	m.probeChannelID = channelID
 	m.probeModelID = modelID
 
 	return request, nil
 }
 
+func (m *modelCircuitBreakerTracker) captureAttempt() {
+	m.attemptSeq = m.outbound.state.AttemptSeq
+	m.finished, m.streamOwned = false, false
+	m.attemptChannelID = 0
+	if ch := m.outbound.GetCurrentChannel(); ch != nil {
+		m.attemptChannelID = ch.ID
+	}
+	m.attemptModelID = m.outbound.GetCurrentModelID()
+	if m.attemptModelID == "" {
+		m.attemptModelID = m.outbound.GetRequestedModel()
+	}
+}
+
+// Standalone middleware users have no managed inbound finalization callback.
 func (m *modelCircuitBreakerTracker) OnOutboundLlmResponse(ctx context.Context, response *llm.Response) (*llm.Response, error) {
-	if !m.shouldTrack() {
-		return response, nil
+	if m.shouldTrack() && response != nil && streamLifecycleFromContext(ctx) == nil {
+		if m.attemptChannelID == 0 {
+			m.captureAttempt()
+		}
+		m.finish(ctx, streamTerminalCompleted)
 	}
+	return response, nil
+}
 
-	m.releaseProbeLease()
-
-	channel := m.outbound.GetCurrentChannel()
-	modelID := m.outbound.GetRequestedModel()
-	if channel == nil || modelID == "" {
-		return response, nil
+// The inbound response has passed empty-response and content-error checks.
+func (m *modelCircuitBreakerTracker) OnInboundRawResponse(ctx context.Context, response *httpclient.Response) (*httpclient.Response, error) {
+	if m.shouldTrack() && !m.streamOwned && response != nil {
+		m.finish(ctx, streamTerminalCompleted)
 	}
-	m.modelCircuitBreaker.RecordSuccess(ctx, channel.ID, modelID)
-
 	return response, nil
 }
 
@@ -94,52 +113,63 @@ func (m *modelCircuitBreakerTracker) OnOutboundRawError(ctx context.Context, err
 		return
 	}
 
-	// Capture whether this attempt was an active probe BEFORE releasing the lease,
-	// so RecordError can decide whether to apply exponential backoff.
-	wasProbe := m.probeActive
-	m.releaseProbeLease()
-
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, errSkipCandidateByCircuitBreaker) {
+		m.finish(ctx, streamTerminalCanceled)
 		return
 	}
+	m.finish(ctx, streamTerminalFailed)
+}
 
-	// Local skips never reached upstream — must not count as model errors.
-	if errors.Is(err, errSkipCandidateByCircuitBreaker) {
+func (m *modelCircuitBreakerTracker) finish(ctx context.Context, terminal streamTerminalState) {
+	if m.finished || m.attemptSeq != m.outbound.state.AttemptSeq {
 		return
 	}
-
-	channel := m.outbound.GetCurrentChannel()
-	modelID := m.outbound.GetRequestedModel()
-	if channel == nil || modelID == "" {
+	m.finished = true
+	defer m.releaseProbeLease()
+	if m.attemptChannelID == 0 || m.attemptModelID == "" {
 		return
 	}
-	m.modelCircuitBreaker.RecordError(ctx, channel.ID, modelID, wasProbe)
+	switch terminal {
+	case streamTerminalCompleted, streamTerminalIncomplete:
+		m.modelCircuitBreaker.RecordSuccess(ctx, m.attemptChannelID, m.attemptModelID)
+	case streamTerminalFailed:
+		m.modelCircuitBreaker.RecordError(ctx, m.attemptChannelID, m.attemptModelID, m.probeActive)
+	}
+}
+
+// A terminal event can precede a content error. Wait for the final body check
+// and never release a later attempt's probe from an old stream.
+func (m *modelCircuitBreakerTracker) streamFinalizer() func(context.Context, streamTerminalState) {
+	m.streamOwned = true
+	seq := m.attemptSeq
+	return func(ctx context.Context, terminal streamTerminalState) {
+		if seq != m.attemptSeq {
+			return
+		}
+		m.finish(ctx, terminal)
+	}
 }
 
 func (m *modelCircuitBreakerTracker) OnOutboundLlmStream(ctx context.Context, stream streams.Stream[*llm.Response]) (streams.Stream[*llm.Response], error) {
-	if !m.shouldTrack() {
+	if !m.shouldTrack() || m.streamOwned {
 		return stream, nil
 	}
 
-	channelID := 0
-	modelID := m.outbound.GetRequestedModel()
-	if channel := m.outbound.GetCurrentChannel(); channel != nil {
-		channelID = channel.ID
+	// Legacy streams may bypass both raw middleware and persistence.
+	if m.attemptChannelID == 0 {
+		m.captureAttempt()
 	}
-
+	seq := m.attemptSeq
 	return &probeReleasingStream{
 		ctx:       ctx,
 		stream:    stream,
-		state:     m.outbound.state,
-		channelID: channelID,
-		modelID:   modelID,
+		channelID: m.attemptChannelID,
+		modelID:   m.attemptModelID,
 		release: func() {
-			if m.outbound != nil {
+			if seq == m.attemptSeq {
 				m.releaseProbeLease()
 			}
 		},
-		released:            false,
-		recorded:            false,
 		modelCircuitBreaker: m.modelCircuitBreaker,
 	}, nil
 }
@@ -168,7 +198,6 @@ func (m *modelCircuitBreakerTracker) releaseProbeLease() {
 type probeReleasingStream struct {
 	ctx      context.Context
 	stream   streams.Stream[*llm.Response]
-	state    *PersistenceState
 	release  func()
 	released bool
 	recorded bool

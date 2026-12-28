@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -43,8 +44,16 @@ type RequestService struct {
 	UsageLogService      *UsageLogService
 	DataStorageService   *DataStorageService
 	LiveStreamRegistry   *LiveStreamRegistry
+	stickyCacheMu        sync.Mutex // Serializes writes and compare-and-delete operations across both affinity caches.
 	previousChannelCache xcache.Cache[int]
+	previousModelCache   xcache.Cache[StickyTarget]
 	metricClaims         *requestMetricClaims
+}
+
+// StickyTarget identifies the last successful (channel, actual model) pair for routing affinity.
+type StickyTarget struct {
+	ChannelID   int    `json:"channel_id"`
+	ActualModel string `json:"actual_model"`
 }
 
 // recordedMetricRequestsTTL bounds how long a claimed request ID is kept in
@@ -86,6 +95,7 @@ func NewRequestService(
 		DataStorageService:   dataStorageService,
 		LiveStreamRegistry:   liveStreamRegistry,
 		previousChannelCache: xcache.NewFromConfig[int](cacheConfig),
+		previousModelCache:   xcache.NewFromConfig[StickyTarget](cacheConfig),
 		metricClaims:         newRequestMetricClaims(),
 	}
 }
@@ -2106,22 +2116,12 @@ func (s *RequestService) cachePreviousChannelForRequest(ctx context.Context, req
 		return
 	}
 
+	threadID := s.threadIDForTrace(ctx, req.TraceID)
+
+	s.stickyCacheMu.Lock()
+	defer s.stickyCacheMu.Unlock()
+
 	s.setPreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
-
-	// A trace's thread is fixed when the trace is created, so the trace loaded
-	// for this request is authoritative.
-	threadID := 0
-	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == req.TraceID {
-		threadID = currentTrace.ThreadID
-	} else {
-		currentTrace, err := s.entFromContext(ctx).Trace.Get(ctx, req.TraceID)
-		if err != nil {
-			log.Warn(ctx, "failed to get trace for previous channel cache", log.Cause(err), log.Int("trace_id", req.TraceID))
-			return
-		}
-		threadID = currentTrace.ThreadID
-	}
-
 	if threadID != 0 {
 		s.setPreviousThreadChannelID(ctx, threadID, req.ChannelID)
 	}
@@ -2144,20 +2144,12 @@ func (s *RequestService) clearPreviousChannelForRequest(ctx context.Context, req
 		return
 	}
 
+	threadID := s.threadIDForTrace(ctx, req.TraceID)
+
+	s.stickyCacheMu.Lock()
+	defer s.stickyCacheMu.Unlock()
+
 	s.deletePreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
-
-	threadID := 0
-	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == req.TraceID {
-		threadID = currentTrace.ThreadID
-	} else {
-		currentTrace, err := s.entFromContext(ctx).Trace.Get(ctx, req.TraceID)
-		if err != nil {
-			log.Warn(ctx, "failed to get trace for clearing previous channel cache", log.Cause(err), log.Int("trace_id", req.TraceID))
-			return
-		}
-		threadID = currentTrace.ThreadID
-	}
-
 	if threadID != 0 {
 		s.deletePreviousThreadChannelID(ctx, threadID, req.ChannelID)
 	}
@@ -2186,4 +2178,107 @@ func buildPreviousTraceChannelCacheKey(traceID int) string {
 
 func buildPreviousThreadChannelCacheKey(threadID int) string {
 	return fmt.Sprintf("axonhub:routing:previous-channel:v1:thread:%d", threadID)
+}
+
+// GetPreviousTargetByTrace retrieves the previous successful routing target for a trace.
+func (s *RequestService) GetPreviousTargetByTrace(ctx context.Context, traceID int) (StickyTarget, bool) {
+	return s.getStickyTarget(ctx, buildPreviousTraceTargetCacheKey(traceID))
+}
+
+// GetPreviousTargetByThread retrieves the previous successful routing target for a thread.
+func (s *RequestService) GetPreviousTargetByThread(ctx context.Context, threadID int) (StickyTarget, bool) {
+	return s.getStickyTarget(ctx, buildPreviousThreadTargetCacheKey(threadID))
+}
+
+// GetPreviousTargetByAPIKeyModel retrieves the previous target for an API key and requested model.
+func (s *RequestService) GetPreviousTargetByAPIKeyModel(ctx context.Context, apiKeyID int, requestedModel string) (StickyTarget, bool) {
+	return s.getStickyTarget(ctx, buildPreviousAPIKeyModelTargetCacheKey(apiKeyID, requestedModel))
+}
+
+func (s *RequestService) getStickyTarget(ctx context.Context, cacheKey string) (StickyTarget, bool) {
+	target, err := s.previousModelCache.Get(ctx, cacheKey)
+	return target, err == nil && target.ChannelID > 0 && target.ActualModel != ""
+}
+
+// CacheStickyTarget stores a successful channel/model target across supported affinity scopes.
+func (s *RequestService) CacheStickyTarget(ctx context.Context, traceID, threadID, apiKeyID int, requestedModel string, target StickyTarget) {
+	if target.ChannelID <= 0 || target.ActualModel == "" {
+		return
+	}
+	if traceID > 0 && threadID <= 0 {
+		threadID = s.threadIDForTrace(ctx, traceID)
+	}
+
+	s.stickyCacheMu.Lock()
+	defer s.stickyCacheMu.Unlock()
+
+	if traceID > 0 {
+		_ = s.previousModelCache.Set(ctx, buildPreviousTraceTargetCacheKey(traceID), target, store.WithExpiration(30*time.Minute))
+		s.setPreviousTraceChannelID(ctx, traceID, target.ChannelID)
+	}
+	if threadID > 0 {
+		_ = s.previousModelCache.Set(ctx, buildPreviousThreadTargetCacheKey(threadID), target, store.WithExpiration(30*time.Minute))
+		s.setPreviousThreadChannelID(ctx, threadID, target.ChannelID)
+	}
+	if apiKeyID > 0 && requestedModel != "" {
+		_ = s.previousModelCache.Set(ctx, buildPreviousAPIKeyModelTargetCacheKey(apiKeyID, requestedModel), target, store.WithExpiration(30*time.Minute))
+	}
+}
+
+// ClearStickyTarget conditionally removes matching targets so a late failure cannot clear a newer success.
+func (s *RequestService) ClearStickyTarget(ctx context.Context, traceID, threadID, apiKeyID int, requestedModel string, target StickyTarget) {
+	keys := make([]string, 0, 3)
+	if traceID > 0 {
+		keys = append(keys, buildPreviousTraceTargetCacheKey(traceID))
+		if threadID <= 0 {
+			threadID = s.threadIDForTrace(ctx, traceID)
+		}
+	}
+	if threadID > 0 {
+		keys = append(keys, buildPreviousThreadTargetCacheKey(threadID))
+	}
+	if apiKeyID > 0 && requestedModel != "" {
+		keys = append(keys, buildPreviousAPIKeyModelTargetCacheKey(apiKeyID, requestedModel))
+	}
+
+	s.stickyCacheMu.Lock()
+	defer s.stickyCacheMu.Unlock()
+
+	for _, cacheKey := range keys {
+		cached, err := s.previousModelCache.Get(ctx, cacheKey)
+		if err == nil && cached.ChannelID == target.ChannelID && (target.ActualModel == "" || cached.ActualModel == target.ActualModel) {
+			_ = s.previousModelCache.Delete(ctx, cacheKey)
+		}
+	}
+
+	if traceID > 0 {
+		s.deletePreviousTraceChannelID(ctx, traceID, target.ChannelID)
+	}
+	if threadID > 0 {
+		s.deletePreviousThreadChannelID(ctx, threadID, target.ChannelID)
+	}
+}
+
+func (s *RequestService) threadIDForTrace(ctx context.Context, traceID int) int {
+	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == traceID {
+		return currentTrace.ThreadID
+	}
+	currentTrace, err := s.entFromContext(ctx).Trace.Get(ctx, traceID)
+	if err != nil {
+		log.Warn(ctx, "failed to resolve thread for sticky target", log.Cause(err), log.Int("trace_id", traceID))
+		return 0
+	}
+	return currentTrace.ThreadID
+}
+
+func buildPreviousTraceTargetCacheKey(traceID int) string {
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:trace:%d", traceID)
+}
+
+func buildPreviousThreadTargetCacheKey(threadID int) string {
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:thread:%d", threadID)
+}
+
+func buildPreviousAPIKeyModelTargetCacheKey(apiKeyID int, requestedModel string) string {
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:apikey-model:%d:%s", apiKeyID, url.QueryEscape(requestedModel))
 }

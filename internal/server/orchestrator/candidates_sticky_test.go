@@ -178,9 +178,9 @@ func TestLoadBalancedSelector_TraceStickySelection(t *testing.T) {
 	t.Run("trace overrides association priority and removes duplicate fallback", func(t *testing.T) {
 		candidates := []*ChannelModelsCandidate{
 			stickyTestCandidate(1, 0),
-			stickyTestCandidate(2, 2),
-			stickyTestCandidate(3, 1),
-			stickyTestCandidate(2, 4),
+			stickyTestCandidate(2, 0),
+			stickyTestCandidate(3, 0),
+			stickyTestCandidate(2, 0),
 		}
 		policy := &biz.RetryPolicy{
 			Enabled:                 true,
@@ -213,8 +213,8 @@ func TestLoadBalancedSelector_TraceStickySelection(t *testing.T) {
 	t.Run("thread is used when trace has no previous channel", func(t *testing.T) {
 		candidates := []*ChannelModelsCandidate{
 			stickyTestCandidate(1, 0),
-			stickyTestCandidate(2, 1),
-			stickyTestCandidate(3, 2),
+			stickyTestCandidate(2, 0),
+			stickyTestCandidate(3, 0),
 		}
 		policy := &biz.RetryPolicy{
 			Enabled:           true,
@@ -265,7 +265,7 @@ func TestLoadBalancedSelector_TraceStickySelection(t *testing.T) {
 	t.Run("sticky candidate has no fallback when cross-channel retries are disabled", func(t *testing.T) {
 		candidates := []*ChannelModelsCandidate{
 			stickyTestCandidate(1, 0),
-			stickyTestCandidate(2, 1),
+			stickyTestCandidate(2, 0),
 		}
 		policy := &biz.RetryPolicy{
 			Enabled:         false,
@@ -374,7 +374,7 @@ func TestLoadBalancedSelector_TraceStickySelection(t *testing.T) {
 		})
 		candidates := []*ChannelModelsCandidate{
 			stickyTestCandidateWithModels(1, 0, "gpt-4"),
-			stickyTestCandidateWithModels(2, 1, "healthy-model", "failing-model"),
+			stickyTestCandidateWithModels(2, 0, "healthy-model", "failing-model"),
 		}
 		policy := &biz.RetryPolicy{
 			Enabled:           true,

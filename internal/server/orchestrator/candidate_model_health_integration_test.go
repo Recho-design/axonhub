@@ -66,14 +66,15 @@ func TestDefaultSelector_ModelHealthReordersMultiModelCandidate(t *testing.T) {
 	channelService := newTestChannelServiceForChannels(client)
 	modelService := newTestModelService(client)
 	systemService := newTestSystemService(client)
-	selector := NewDefaultSelector(channelService, modelService, systemService)
+	baseSelector := NewDefaultSelector(channelService, modelService, systemService)
 
-	before, err := selector.Select(ctx, &llm.Request{Model: model.ModelID})
+	before, err := baseSelector.Select(ctx, &llm.Request{Model: model.ModelID})
 	require.NoError(t, err)
-	require.Len(t, before, 1)
-	require.Len(t, before[0].Models, 2)
+	require.Len(t, before, 2)
+	require.Len(t, before[0].Models, 1)
+	require.Len(t, before[1].Models, 1)
 	require.Equal(t, "gptb", before[0].Models[0].ActualModel, "association order must put gptb first")
-	require.Equal(t, "gpta", before[0].Models[1].ActualModel)
+	require.Equal(t, "gpta", before[1].Models[0].ActualModel)
 
 	now := time.Now()
 	channelService.RecordPerformance(ctx, &biz.PerformanceRecord{
@@ -86,16 +87,22 @@ func TestDefaultSelector_ModelHealthReordersMultiModelCandidate(t *testing.T) {
 		ResponseStatusCode: 500,
 	})
 
+	selector := WithLoadBalancedSelector(
+		baseSelector,
+		NewLoadBalancer(channelService, nil),
+		&biz.RetryPolicy{Enabled: true, MaxChannelRetries: 1},
+	)
 	after, err := selector.Select(ctx, &llm.Request{Model: model.ModelID})
 	require.NoError(t, err)
-	require.Len(t, after, 1)
-	require.Len(t, after[0].Models, 2)
+	require.Len(t, after, 2)
+	require.Len(t, after[0].Models, 1)
+	require.Len(t, after[1].Models, 1)
 	require.Equal(t, "gpta", after[0].Models[0].ActualModel, "healthy model must be attempted first")
-	require.Equal(t, "gptb", after[0].Models[1].ActualModel)
+	require.Equal(t, "gptb", after[1].Models[0].ActualModel)
 	require.Equal(t, "gpta", healthModelOf(after[0]), "candidate health must follow the healthy model")
 
 	if len(after[0].modelAPIFormats) > 0 {
 		require.Equal(t, after[0].modelAPIFormats[0], after[0].APIFormat,
-			"candidate API format must follow the reordered model")
+			"candidate API format must follow the selected model")
 	}
 }

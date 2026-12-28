@@ -79,6 +79,10 @@ type PersistenceState struct {
 	CurrentCandidate *ChannelModelsCandidate
 	// CurrentModelIndex is the current model index in CurrentCandidate.Models
 	CurrentModelIndex int
+	// Failed channels can recur at non-adjacent priorities in the same request.
+	skippedChannels map[int]bool
+	// Preserve the raw status classification if a provider rewrites it.
+	rawChannelFailure bool
 	// AttemptSeq identifies the current outbound attempt. Performance records
 	// carry the sequence they were created for so late or pre-request errors
 	// cannot overwrite an earlier attempt's terminal outcome.

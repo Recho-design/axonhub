@@ -51,6 +51,20 @@ func (g *QuotaRoutingGate) Filter(
 	req *llm.Request,
 	stickyID int,
 ) (preferred, lastResort []*ChannelModelsCandidate) {
+	return g.FilterWithStickyTarget(ctx, candidates, req, biz.StickyTarget{ChannelID: stickyID})
+}
+
+func (g *QuotaRoutingGate) FilterWithStickyTarget(
+	ctx context.Context,
+	candidates []*ChannelModelsCandidate,
+	req *llm.Request,
+	stickyTarget biz.StickyTarget,
+) (preferred, lastResort []*ChannelModelsCandidate) {
+	eligible, pressured := g.eligible(ctx, candidates, req)
+	return g.admit(eligible, pressured, stickyTarget)
+}
+
+func (g *QuotaRoutingGate) eligible(ctx context.Context, candidates []*ChannelModelsCandidate, req *llm.Request) ([]*ChannelModelsCandidate, map[*ChannelModelsCandidate]bool) {
 	if g != nil {
 		g.droppedCount = 0
 	}
@@ -59,42 +73,42 @@ func (g *QuotaRoutingGate) Filter(
 	}
 
 	limitType := provider_quota.RequestModality(req.Image != nil)
-	decisions := make([]quotaRoutingDecision, 0, len(candidates))
-	phaseOne := make([]*ChannelModelsCandidate, 0, len(candidates))
+	eligible := make([]*ChannelModelsCandidate, 0, len(candidates))
+	pressured := make(map[*ChannelModelsCandidate]bool)
 	for _, candidate := range candidates {
-		decision := g.evaluate(ctx, candidate, limitType, stickyID)
-		decisions = append(decisions, decision)
-		if decision.keepPhaseOne {
-			phaseOne = append(phaseOne, candidate)
+		if candidate == nil || candidate.Channel == nil {
+			continue
+		}
+		decision := g.evaluate(ctx, candidate, limitType, 0)
+		if decision.keepPhaseOne || decision.keepPhaseTwo {
+			eligible = append(eligible, candidate)
+			if !decision.keepPhaseOne {
+				pressured[candidate] = true
+			}
 		}
 		g.logDecision(ctx, candidate, decision, false)
 	}
+	g.droppedCount = len(candidates) - len(eligible)
+	return eligible, pressured
+}
 
-	filtered := phaseOne
-	if len(phaseOne) == 0 {
-		if log.DebugEnabled(ctx) {
-			log.Debug(ctx, "quota routing phase two fallback",
-				log.Int("candidate_count", len(decisions)),
-			)
-		}
-		for _, decision := range decisions {
-			if decision.keepPhaseTwo {
-				filtered = append(filtered, decision.candidate)
-				g.logDecision(ctx, decision.candidate, decision, true)
-			}
-		}
-	} else {
-		// Phase one had open candidates, so pressured candidates were left out.
-		// Keep them as reserved fallbacks instead of discarding them outright.
-		for _, decision := range decisions {
-			if decision.keepPhaseTwo && !decision.keepPhaseOne {
-				lastResort = append(lastResort, decision.candidate)
-			}
+// Admit only the matching pressured target while open alternatives exist.
+func (g *QuotaRoutingGate) admit(eligible []*ChannelModelsCandidate, pressured map[*ChannelModelsCandidate]bool, target biz.StickyTarget) (preferred, lastResort []*ChannelModelsCandidate) {
+	if len(pressured) == 0 {
+		return eligible, nil
+	}
+	for _, c := range eligible {
+		if !pressured[c] || quotaStickyMatches(c, target) {
+			preferred = append(preferred, c)
+		} else {
+			lastResort = append(lastResort, c)
 		}
 	}
-
-	g.droppedCount = len(candidates) - len(filtered)
-	return filtered, lastResort
+	if len(preferred) == 0 {
+		return eligible, nil
+	}
+	g.droppedCount += len(lastResort)
+	return preferred, lastResort
 }
 
 type quotaRoutingDecision struct {
@@ -177,6 +191,7 @@ func (g *QuotaRoutingGate) evaluate(
 		candidate.Models = usableModels
 		if hasFormats {
 			candidate.modelAPIFormats = usableFormats
+			candidate.APIFormat = usableFormats[0]
 		}
 		decision.state = usableStates[0]
 		decision.reason = usableReasons[0]
@@ -200,7 +215,7 @@ func (g *QuotaRoutingGate) evaluate(
 	case objects.QuotaRoutingModeBackpressure:
 		decision.keepPhaseOne = decision.state == provider_quota.RoutingOpen ||
 			decision.state == provider_quota.RoutingUnknown ||
-			(decision.state == provider_quota.RoutingStickyOnly && candidate.Channel.ID == stickyID && stickyID != 0)
+			(decision.state == provider_quota.RoutingStickyOnly && stickyID > 0 && candidate.Channel.ID == stickyID)
 		decision.keepPhaseTwo = decision.state == provider_quota.RoutingStickyOnly
 	default:
 		decision.keepPhaseOne = true
@@ -208,6 +223,13 @@ func (g *QuotaRoutingGate) evaluate(
 	}
 
 	return decision
+}
+
+func quotaStickyMatches(candidate *ChannelModelsCandidate, target biz.StickyTarget) bool {
+	if candidate == nil || candidate.Channel == nil || target.ChannelID == 0 || candidate.Channel.ID != target.ChannelID {
+		return false
+	}
+	return target.ActualModel == "" || healthModelOf(candidate) == target.ActualModel
 }
 
 func (g *QuotaRoutingGate) logDecision(
@@ -226,6 +248,7 @@ func (g *QuotaRoutingGate) logDecision(
 	}
 	log.Debug(ctx, "quota routing candidate decision",
 		log.Int("channel_id", candidate.Channel.ID),
+		log.String("actual_model", healthModelOf(candidate)),
 		log.String("mode", string(decision.mode)),
 		log.String("state", string(decision.state)),
 		log.String("reason", reason),
@@ -263,7 +286,7 @@ func (s *QuotaRoutingSelector) Select(ctx context.Context, req *llm.Request) ([]
 	// pipeline stops switching at the configured channel retry budget anyway.
 	result := make([]*ChannelModelsCandidate, 0, len(preferred)+len(lastResort))
 	result = append(result, preferred...)
-	result = append(result, lastResort...)
+	result = append(result, quotaFallbackCandidates(lastResort, len(lastResort))...)
 
 	return result, nil
 }

@@ -327,7 +327,11 @@ func (ts *InboundPersistentStream) Close() error {
 	// Close is idempotent; publish only after the final outcome and persistence
 	// have been resolved, including failures arriving after Process returned.
 	defer func() {
-		if ts.terminalState == streamTerminalNone || ts.terminalState == streamTerminalCompleted {
+		if ts.terminalState == streamTerminalCompleted {
+			recordStickyOutcome(ctx, ts.state, ts.perf, true)
+			return
+		}
+		if ts.terminalState == streamTerminalNone {
 			return
 		}
 		publishRequestFailed(context.WithoutCancel(ctx), ts.state, ts.outcome.deliveryDecision().cause)

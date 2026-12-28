@@ -110,8 +110,17 @@ func (m *performanceRecording) OnOutboundLlmResponse(ctx context.Context, respon
 	}
 
 	m.outbound.state.Perf.MarkSuccess()
-	publishPerformance(ctx, m.outbound.state, m.outbound.state.Perf)
 
+	return response, nil
+}
+
+// Publish only after content validation. A premature success would reset the
+// failure counter before every HTTP 200 response containing an upstream error.
+func (m *performanceRecording) OnInboundRawResponse(ctx context.Context, response *httpclient.Response) (*httpclient.Response, error) {
+	state := m.outbound.state
+	if response != nil && state.Perf != nil && state.Perf.AttemptSeq == state.AttemptSeq && state.Perf.Success {
+		publishPerformance(ctx, state, state.Perf)
+	}
 	return response, nil
 }
 
@@ -130,9 +139,10 @@ func (m *performanceRecording) OnOutboundLlmStream(ctx context.Context, stream s
 }
 
 func (m *performanceRecording) OnOutboundRawError(ctx context.Context, err error) {
-	if isLocalAdmissionError(err) {
+	if isLocalAdmissionError(err) || errors.Is(err, errSkipCandidateByCircuitBreaker) {
 		return
 	}
+	m.outbound.state.rawChannelFailure = m.outbound.skipFailedChannel(err)
 	// Record performance metrics for failed requests
 	if m.outbound.state.Perf == nil {
 		return
@@ -150,12 +160,48 @@ func (m *performanceRecording) OnOutboundRawError(ctx context.Context, err error
 	} else {
 		errorCode := ExtractErrorCode(err)
 		perf.MarkFailedWithMessage(errorCode, extractErrorMessageForMatching(err))
+		recordStickyOutcome(ctx, m.outbound.state, perf, false)
 	}
 
 	// Stream finalization may already have published this attempt. The helper
 	// keeps the same-outcome duplicate out while still letting a success that
 	// was marked before content detection be overridden by the failure.
 	publishPerformance(ctx, m.outbound.state, perf)
+}
+
+// Read the target from the attempt snapshot, never from a later retry's cursor.
+func recordStickyOutcome(ctx context.Context, state *PersistenceState, perf *biz.PerformanceRecord, success bool) {
+	if state == nil || perf == nil || perf.AttemptSeq != state.AttemptSeq || perf.Canceled {
+		return
+	}
+	if success && (!perf.Success || state.ContentErrorMatched) {
+		return
+	}
+	apiKeyID := 0
+	if state.APIKey != nil {
+		apiKeyID = state.APIKey.ID
+	}
+	target := biz.StickyTarget{ChannelID: perf.ChannelID, ActualModel: perf.Model}
+	updateStickyTarget(ctx, state.RequestService, state.RoutingPolicy, apiKeyID, state.OriginalModel, target, success)
+}
+
+func updateStickyTarget(ctx context.Context, service *biz.RequestService, policy EffectiveRoutingPolicy, apiKeyID int, requestedModel string, target biz.StickyTarget, success bool) {
+	if service == nil || target.ChannelID <= 0 || target.ActualModel == "" || policy.TraceStickyMode != biz.TraceStickyPreferPreviousChannel {
+		return
+	}
+	traceID, threadID := stickySessionIDs(ctx)
+	if traceID > 0 || threadID > 0 || !supportsAPIKeySticky(policy.LoadBalancerStrategy) {
+		apiKeyID = 0
+	}
+	if traceID == 0 && threadID == 0 && apiKeyID == 0 {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if success {
+		service.CacheStickyTarget(ctx, traceID, threadID, apiKeyID, requestedModel, target)
+	} else {
+		service.ClearStickyTarget(ctx, traceID, threadID, apiKeyID, requestedModel, target)
+	}
 }
 
 // recordPerformanceStream records performance metrics for a stream of responses.

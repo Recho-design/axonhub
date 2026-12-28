@@ -2,6 +2,7 @@ package biz
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/samber/lo"
 
@@ -197,18 +198,7 @@ func matchChannelRegex(assoc *objects.ModelAssociation, channels []*Channel, tra
 		return nil
 	}
 
-	entries := ch.GetModelEntries()
-
-	var models []ChannelModelEntry
-
-	for modelID, entry := range entries {
-		if xregexp.MatchString(assoc.ChannelRegex.Pattern, modelID) {
-			// Check deduplication
-			if tracker.Add(ch.ID, modelID) {
-				models = append(models, entry)
-			}
-		}
-	}
+	models := matchEntriesByRegex(ch, assoc.ChannelRegex.Pattern, tracker)
 
 	if len(models) == 0 {
 		return nil
@@ -237,18 +227,7 @@ func matchRegex(assoc *objects.ModelAssociation, channels []*Channel, tracker *D
 			continue
 		}
 
-		entries := ch.GetModelEntries()
-
-		var models []ChannelModelEntry
-
-		for modelID, entry := range entries {
-			if xregexp.MatchString(assoc.Regex.Pattern, modelID) {
-				// Check deduplication
-				if tracker.Add(ch.ID, modelID) {
-					models = append(models, entry)
-				}
-			}
-		}
+		models := matchEntriesByRegex(ch, assoc.Regex.Pattern, tracker)
 
 		if len(models) == 0 {
 			continue
@@ -415,18 +394,7 @@ func matchChannelTagsRegex(assoc *objects.ModelAssociation, channels []*Channel,
 			continue
 		}
 
-		entries := ch.GetModelEntries()
-
-		var models []ChannelModelEntry
-
-		for modelID, entry := range entries {
-			if xregexp.MatchString(assoc.ChannelTagsRegex.Pattern, modelID) {
-				// Check deduplication
-				if tracker.Add(ch.ID, modelID) {
-					models = append(models, entry)
-				}
-			}
-		}
+		models := matchEntriesByRegex(ch, assoc.ChannelTagsRegex.Pattern, tracker)
 
 		if len(models) == 0 {
 			continue
@@ -440,4 +408,58 @@ func matchChannelTagsRegex(assoc *objects.ModelAssociation, channels []*Channel,
 	}
 
 	return connections
+}
+
+func matchEntriesByRegex(ch *Channel, pattern string, tracker *DuplicateKeyTracker) []ChannelModelEntry {
+	entries := ch.GetModelEntries()
+	models := make([]ChannelModelEntry, 0, len(entries))
+	for modelID, entry := range entries {
+		if xregexp.MatchString(pattern, modelID) && tracker.Add(ch.ID, modelID) {
+			models = append(models, entry)
+		}
+	}
+
+	modelIndex := make(map[string]int, len(ch.SupportedModels))
+	for index, modelID := range ch.SupportedModels {
+		if _, exists := modelIndex[modelID]; !exists {
+			modelIndex[modelID] = index
+		}
+	}
+	sourcePriority := func(source string) int {
+		switch source {
+		case "direct":
+			return 0
+		case "auto_trim":
+			return 1
+		case "mapping":
+			return 2
+		case "prefix":
+			return 3
+		default:
+			return 4
+		}
+	}
+	indexOf := func(modelID string) int {
+		if index, exists := modelIndex[modelID]; exists {
+			return index
+		}
+		return len(ch.SupportedModels)
+	}
+	sort.Slice(models, func(i, j int) bool {
+		left, right := models[i], models[j]
+		if leftIndex, rightIndex := indexOf(left.ActualModel), indexOf(right.ActualModel); leftIndex != rightIndex {
+			return leftIndex < rightIndex
+		}
+		if left.ActualModel == right.ActualModel {
+			if leftPriority, rightPriority := sourcePriority(left.Source), sourcePriority(right.Source); leftPriority != rightPriority {
+				return leftPriority < rightPriority
+			}
+		}
+		if left.RequestModel != right.RequestModel {
+			return left.RequestModel < right.RequestModel
+		}
+		return left.ActualModel < right.ActualModel
+	})
+
+	return models
 }

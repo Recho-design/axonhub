@@ -25,7 +25,8 @@ const (
 
 	// MinLatencyMs is the minimum latency value (10ms) used for tokens/second calculations.
 	// This matches the frontend standard MINIMUM_LATENCY_MS_FOR_CACHE_HITS.
-	MinLatencyMs = 10
+	MinLatencyMs             = 10
+	modelMetricWindowMinutes = 10
 )
 
 // ClampLatency enforces the minimum latency value to prevent extreme TPS calculations.
@@ -60,11 +61,25 @@ type channelModelKey struct {
 	ModelID   string
 }
 
-type channelModelHealth struct {
+type modelMetricBucket struct {
+	minute       int64
+	requestCount int64
+	successCount int64
+	failureCount int64
+}
+
+type channelModelMetrics struct {
 	mu sync.Mutex
 
-	consecutiveFailures int64
-	lastFailureAt       *time.Time
+	buckets                        [modelMetricWindowMinutes]modelMetricBucket
+	consecutiveFailures            int64
+	lastFailureAt                  *time.Time
+	lastSelectedAt                 *time.Time
+	streamingFirstTokenLatencyEWMA float64
+	streamingTokensPerSecondEWMA   float64
+	streamingSampleCount           int64
+	nonStreamingLatencyEWMA        float64
+	nonStreamingSampleCount        int64
 }
 
 // loadChannelPerformances rebuilds the in-memory load-balancing window from
@@ -129,8 +144,10 @@ type channelMetricsResult struct {
 }
 
 type channelModelMetricsResult struct {
+	Buckets             [modelMetricWindowMinutes]modelMetricBucket
 	ConsecutiveFailures int64
 	LastFailureAt       *time.Time
+	LastSelectedAt      *time.Time
 }
 
 // channelMetricExecution contains only the fields needed to restore metrics.
@@ -248,6 +265,16 @@ func (svc *ChannelService) loadAllChannelMetricsFromExecutions(ctx context.Conte
 			if m.LastSelectedAt == nil || r.SelectedAt.After(*m.LastSelectedAt) {
 				m.LastSelectedAt = &r.SelectedAt
 			}
+			if r.ModelID != "" {
+				modelMetrics := getModelMetrics(r.ChannelID, r.ModelID)
+				addModelMetric(modelMetrics.Buckets[:], r.SelectedAt, func(bucket *modelMetricBucket) {
+					bucket.requestCount++
+				})
+				if modelMetrics.LastSelectedAt == nil || r.SelectedAt.After(*modelMetrics.LastSelectedAt) {
+					selectedAt := r.SelectedAt
+					modelMetrics.LastSelectedAt = &selectedAt
+				}
+			}
 		}
 		if r.CompletedAt.Before(since) {
 			return
@@ -272,10 +299,16 @@ func (svc *ChannelService) loadAllChannelMetricsFromExecutions(ctx context.Conte
 		key := channelModelKey{ChannelID: r.ChannelID, ModelID: r.ModelID}
 		switch r.Status {
 		case requestexecution.StatusCompleted:
+			addModelMetric(modelMetrics.Buckets[:], r.CompletedAt, func(bucket *modelMetricBucket) {
+				bucket.successCount++
+			})
 			if previous, ok := lastModelSuccess[key]; !ok || after(r, previous) {
 				lastModelSuccess[key] = r
 			}
 		case requestexecution.StatusFailed:
+			addModelMetric(modelMetrics.Buckets[:], r.CompletedAt, func(bucket *modelMetricBucket) {
+				bucket.failureCount++
+			})
 			if previous, ok := lastModelFailure[key]; !ok || after(r, previous) {
 				lastModelFailure[key] = r
 				lastFailureAt := r.CompletedAt
@@ -417,8 +450,8 @@ type AggregatedMetrics struct {
 func (m *AggregatedMetrics) Clone() *AggregatedMetrics {
 	return &AggregatedMetrics{
 		metricsRecord:                  m.metricsRecord,
-		LastSelectedAt:                 m.LastSelectedAt,
-		LastFailureAt:                  m.LastFailureAt,
+		LastSelectedAt:                 cloneMetricTime(m.LastSelectedAt),
+		LastFailureAt:                  cloneMetricTime(m.LastFailureAt),
 		StreamingFirstTokenLatencyEWMA: m.StreamingFirstTokenLatencyEWMA,
 		StreamingTokensPerSecondEWMA:   m.StreamingTokensPerSecondEWMA,
 		StreamingSampleCount:           m.StreamingSampleCount,
@@ -489,7 +522,7 @@ func (svc *ChannelService) getOrCreateChannelMetrics(channelID int, windowSize i
 // It runs at startup only, before any request is served, so replacing the map
 // cannot split live counters across old and new entries.
 func (svc *ChannelService) restoreChannelModelHealth(metrics map[int]*channelMetricsResult) {
-	restored := make(map[channelModelKey]*channelModelHealth)
+	restored := make(map[channelModelKey]*channelModelMetrics)
 	for channelID, m := range metrics {
 		if m == nil {
 			continue
@@ -505,9 +538,11 @@ func (svc *ChannelService) restoreChannelModelHealth(metrics map[int]*channelMet
 				lastFailureAt = &value
 			}
 
-			restored[channelModelKey{ChannelID: channelID, ModelID: modelID}] = &channelModelHealth{
+			restored[channelModelKey{ChannelID: channelID, ModelID: modelID}] = &channelModelMetrics{
+				buckets:             modelMetrics.Buckets,
 				consecutiveFailures: modelMetrics.ConsecutiveFailures,
 				lastFailureAt:       lastFailureAt,
+				lastSelectedAt:      cloneMetricTime(modelMetrics.LastSelectedAt),
 			}
 		}
 	}
@@ -517,14 +552,14 @@ func (svc *ChannelService) restoreChannelModelHealth(metrics map[int]*channelMet
 	svc.channelModelHealthLock.Unlock()
 }
 
-func (svc *ChannelService) getChannelModelHealth(key channelModelKey) *channelModelHealth {
+func (svc *ChannelService) getChannelModelHealth(key channelModelKey) *channelModelMetrics {
 	svc.channelModelHealthLock.RLock()
 	defer svc.channelModelHealthLock.RUnlock()
 
 	return svc.channelModelHealth[key]
 }
 
-func (svc *ChannelService) getOrCreateChannelModelHealth(key channelModelKey) *channelModelHealth {
+func (svc *ChannelService) getOrCreateChannelModelHealth(key channelModelKey) *channelModelMetrics {
 	if health := svc.getChannelModelHealth(key); health != nil {
 		return health
 	}
@@ -533,12 +568,12 @@ func (svc *ChannelService) getOrCreateChannelModelHealth(key channelModelKey) *c
 	defer svc.channelModelHealthLock.Unlock()
 
 	if svc.channelModelHealth == nil {
-		svc.channelModelHealth = make(map[channelModelKey]*channelModelHealth)
+		svc.channelModelHealth = make(map[channelModelKey]*channelModelMetrics)
 	}
 
 	health := svc.channelModelHealth[key]
 	if health == nil {
-		health = &channelModelHealth{}
+		health = &channelModelMetrics{}
 		svc.channelModelHealth[key] = health
 	}
 
@@ -557,8 +592,31 @@ func (svc *ChannelService) recordChannelModelPerformance(perf *PerformanceRecord
 	health.mu.Lock()
 	defer health.mu.Unlock()
 
+	now := time.Now()
+	cleanupModelMetricBuckets(health, now)
+	if !perf.EndTime.IsZero() {
+		recordModelMetricBucket(health, perf.EndTime, now, func(bucket *modelMetricBucket) {
+			if perf.Success {
+				bucket.successCount++
+			} else {
+				bucket.failureCount++
+			}
+		})
+	}
+
 	if perf.Success {
 		health.consecutiveFailures = 0
+		firstTokenLatencyMs, requestLatencyMs, tokensPerSecond := perf.Calculate()
+		if perf.Stream && perf.FirstTokenTime != nil {
+			health.streamingFirstTokenLatencyEWMA = updateEWMA(health.streamingFirstTokenLatencyEWMA, float64(firstTokenLatencyMs), health.streamingSampleCount)
+			if tokensPerSecond > 0 {
+				health.streamingTokensPerSecondEWMA = updateEWMA(health.streamingTokensPerSecondEWMA, tokensPerSecond, health.streamingSampleCount)
+			}
+			health.streamingSampleCount++
+			return
+		}
+		health.nonStreamingLatencyEWMA = updateEWMA(health.nonStreamingLatencyEWMA, float64(requestLatencyMs), health.nonStreamingSampleCount)
+		health.nonStreamingSampleCount++
 		return
 	}
 
@@ -573,6 +631,9 @@ func (svc *ChannelService) recordChannelModelPerformance(perf *PerformanceRecord
 // upstream model. If in-memory metrics are not available, it returns an empty
 // snapshot.
 func (svc *ChannelService) GetChannelModelMetrics(ctx context.Context, channelID int, modelID string) (*AggregatedMetrics, error) {
+	if modelID == "" {
+		return &AggregatedMetrics{}, nil
+	}
 	health := svc.getChannelModelHealth(channelModelKey{ChannelID: channelID, ModelID: modelID})
 	if health == nil {
 		return &AggregatedMetrics{}, nil
@@ -581,17 +642,77 @@ func (svc *ChannelService) GetChannelModelMetrics(ctx context.Context, channelID
 	health.mu.Lock()
 	defer health.mu.Unlock()
 
-	metrics := &AggregatedMetrics{
-		metricsRecord: metricsRecord{
-			ConsecutiveFailures: health.consecutiveFailures,
-		},
-	}
-	if health.lastFailureAt != nil {
-		lastFailureAt := *health.lastFailureAt
-		metrics.LastFailureAt = &lastFailureAt
-	}
+	cleanupModelMetricBuckets(health, time.Now())
+	return health.snapshot(), nil
+}
 
-	return metrics.Clone(), nil
+func (m *channelModelMetrics) snapshot() *AggregatedMetrics {
+	metrics := &AggregatedMetrics{
+		metricsRecord:                  metricsRecord{ConsecutiveFailures: m.consecutiveFailures},
+		LastSelectedAt:                 cloneMetricTime(m.lastSelectedAt),
+		LastFailureAt:                  cloneMetricTime(m.lastFailureAt),
+		StreamingFirstTokenLatencyEWMA: m.streamingFirstTokenLatencyEWMA,
+		StreamingTokensPerSecondEWMA:   m.streamingTokensPerSecondEWMA,
+		StreamingSampleCount:           m.streamingSampleCount,
+		NonStreamingLatencyEWMA:        m.nonStreamingLatencyEWMA,
+		NonStreamingSampleCount:        m.nonStreamingSampleCount,
+	}
+	for _, bucket := range m.buckets {
+		metrics.RequestCount += bucket.requestCount
+		metrics.SuccessCount += bucket.successCount
+		metrics.FailureCount += bucket.failureCount
+	}
+	return metrics
+}
+
+func updateEWMA(previous, value float64, samples int64) float64 {
+	if samples == 0 {
+		return value
+	}
+	return latencyEWMAAlpha*value + (1-latencyEWMAAlpha)*previous
+}
+
+func cloneMetricTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func modelMetricBucketIndex(minute int64) int {
+	index := int(minute % modelMetricWindowMinutes)
+	if index < 0 {
+		index += modelMetricWindowMinutes
+	}
+	return index
+}
+
+func addModelMetric(buckets []modelMetricBucket, at time.Time, update func(*modelMetricBucket)) {
+	minute := at.Unix() / 60
+	bucket := &buckets[modelMetricBucketIndex(minute)]
+	if bucket.minute != minute {
+		*bucket = modelMetricBucket{minute: minute}
+	}
+	update(bucket)
+}
+
+func recordModelMetricBucket(metrics *channelModelMetrics, at, now time.Time, update func(*modelMetricBucket)) {
+	minute := at.Unix() / 60
+	currentMinute := now.Unix() / 60
+	if minute < currentMinute-modelMetricWindowMinutes+1 || minute > currentMinute {
+		return
+	}
+	addModelMetric(metrics.buckets[:], at, update)
+}
+
+func cleanupModelMetricBuckets(metrics *channelModelMetrics, now time.Time) {
+	cutoff := now.Unix()/60 - modelMetricWindowMinutes + 1
+	for index := range metrics.buckets {
+		if metrics.buckets[index].minute < cutoff || metrics.buckets[index].minute > now.Unix()/60 {
+			metrics.buckets[index] = modelMetricBucket{}
+		}
+	}
 }
 
 const latencyEWMAAlpha = 0.3
@@ -853,6 +974,27 @@ func (svc *ChannelService) IncrementChannelSelection(channelID int) {
 			log.Int64("old_count", oldCount),
 			log.Int64("new_count", cm.aggregatedMetrics.RequestCount),
 		)
+	}
+}
+
+// IncrementChannelModelSelection records selection for both the channel and its actual model.
+func (svc *ChannelService) IncrementChannelModelSelection(channelID int, modelID string) {
+	svc.IncrementChannelSelection(channelID)
+	if modelID == "" {
+		return
+	}
+
+	health := svc.getOrCreateChannelModelHealth(channelModelKey{ChannelID: channelID, ModelID: modelID})
+	health.mu.Lock()
+	defer health.mu.Unlock()
+
+	now := time.Now()
+	cleanupModelMetricBuckets(health, now)
+	recordModelMetricBucket(health, now, now, func(bucket *modelMetricBucket) {
+		bucket.requestCount++
+	})
+	if health.lastSelectedAt == nil || now.After(*health.lastSelectedAt) {
+		health.lastSelectedAt = &now
 	}
 }
 

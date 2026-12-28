@@ -66,6 +66,7 @@ type OutboundPersistentStream struct {
 	state           *PersistenceState
 	terminalTracker *StreamTerminalTracker
 	lifecycle       *streamLifecycle
+	finishCircuit   func(context.Context, streamTerminalState)
 }
 
 var _ streams.Stream[*httpclient.StreamEvent] = (*OutboundPersistentStream)(nil)
@@ -349,8 +350,21 @@ func (ts *OutboundPersistentStream) finalizeClose() error {
 // win, leaving the model-level consecutive failure count at zero and the load
 // balancer free to keep selecting the failing channel.
 func (ts *OutboundPersistentStream) finishFinalization() error {
+	// Only an explicit incomplete terminal (token limit or filtering) is
+	// healthy. A clean EOF without completion evidence is a truncated reply.
+	health := ts.terminalState
+	if ts.contentErrorDetected() || (health == streamTerminalIncomplete && !ts.outcome.providerTerminal) {
+		health = streamTerminalFailed
+	}
+	ts.markPerformanceTerminal(health, ts.terminalError)
+	if ts.finishCircuit != nil {
+		ts.finishCircuit(ts.ctx, health)
+	}
 	if ts.state != nil {
-		publishPerformance(ts.ctx, ts.state, ts.state.Perf)
+		publishPerformance(ts.ctx, ts.state, ts.perf)
+		if health == streamTerminalFailed {
+			recordStickyOutcome(ts.ctx, ts.state, ts.perf, false)
+		}
 	}
 
 	return ts.closeSource()
@@ -624,6 +638,7 @@ var errSkipCandidateByCircuitBreaker = errors.New("skip candidate by circuit bre
 type PersistentOutboundTransformer struct {
 	wrapped                       transformer.Outbound
 	state                         *PersistenceState
+	circuit                       *modelCircuitBreakerTracker
 	outboundLlmRequestMiddlewares []pipeline.OutboundLlmRequestMiddleware
 }
 
@@ -712,6 +727,7 @@ func (p *PersistentOutboundTransformer) TransformError(ctx context.Context, rawE
 func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, llmRequest *llm.Request) (*httpclient.Request, error) {
 	if p.state != nil {
 		p.state.AttemptSeq++
+		p.state.rawChannelFailure = false
 	}
 
 	hasAdditionalTools := containsAdditionalToolsInputItems(llmRequest)
@@ -732,10 +748,18 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	}
 
 	candidate := p.state.ChannelModelsCandidates[p.state.CurrentCandidateIndex]
+	if candidate == nil || candidate.Channel == nil || len(candidate.Models) == 0 {
+		return nil, fmt.Errorf("%w: candidate has no model entries", biz.ErrInternal)
+	}
+	if p.state.CurrentModelIndex < 0 || p.state.CurrentModelIndex >= len(candidate.Models) {
+		p.state.CurrentModelIndex = 0
+	}
 	entry := candidate.Models[p.state.CurrentModelIndex]
 
 	p.state.CurrentCandidate = candidate
 	p.state.OutboundAttempt++
+	p.state.ContentErrorMatched = false
+	p.state.ContentErrorMessage = ""
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone
 	p.state.CleanEOFCompletionEvidence = false
@@ -910,6 +934,9 @@ func (p *PersistentOutboundTransformer) TransformStream(ctx context.Context, req
 		p.state,
 	)
 
+	if p.circuit != nil && p.circuit.attemptSeq == p.state.AttemptSeq {
+		persistentStream.finishCircuit = p.circuit.streamFinalizer()
+	}
 	return p.wrapped.TransformStream(ctx, req, persistentStream)
 }
 
@@ -989,12 +1016,12 @@ func (p *PersistentOutboundTransformer) trackCurrentChannelSelection() {
 		return
 	}
 
-	p.state.ChannelService.IncrementChannelSelection(p.state.CurrentCandidate.Channel.ID)
+	trackSelection(p.state.ChannelService, p.state.CurrentCandidate.Channel.ID, p.GetCurrentModelID())
 }
 
 // GetCurrentModelID returns the current model ID for logging purposes.
 func (p *PersistentOutboundTransformer) GetCurrentModelID() string {
-	if p.state.CurrentCandidate == nil || len(p.state.CurrentCandidate.Models) == 0 {
+	if p == nil || p.state == nil || p.state.CurrentCandidate == nil || p.state.CurrentModelIndex < 0 || p.state.CurrentModelIndex >= len(p.state.CurrentCandidate.Models) {
 		return ""
 	}
 
@@ -1009,10 +1036,24 @@ func (p *PersistentOutboundTransformer) GetRequestedModel() string {
 // HasMoreChannels returns true if there are more candidates available for retry.
 // It implements the pipeline.Retryable interface.
 func (p *PersistentOutboundTransformer) HasMoreChannels() bool {
-	if p.state.PluginOverloaded {
+	if p == nil || p.state == nil || p.state.PluginOverloaded {
 		return false
 	}
-	return p.state.CurrentCandidateIndex+1 < len(p.state.ChannelModelsCandidates)
+	// Legacy selectors may expose placeholders until the next candidate is loaded.
+	if len(p.state.skippedChannels) == 0 {
+		return p.state.CurrentCandidateIndex+1 < len(p.state.ChannelModelsCandidates)
+	}
+	return p.nextCandidateIndex() < len(p.state.ChannelModelsCandidates)
+}
+
+func (p *PersistentOutboundTransformer) nextCandidateIndex() int {
+	for i := p.state.CurrentCandidateIndex + 1; i < len(p.state.ChannelModelsCandidates); i++ {
+		c := p.state.ChannelModelsCandidates[i]
+		if c != nil && c.Channel != nil && len(c.Models) > 0 && !p.state.skippedChannels[c.Channel.ID] {
+			return i
+		}
+	}
+	return len(p.state.ChannelModelsCandidates)
 }
 
 // resetPassThroughStreamState releases the abandoned attempt's raw provider stream
@@ -1037,7 +1078,7 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 
 	p.resetPassThroughStreamState()
 
-	p.state.CurrentCandidateIndex++
+	p.state.CurrentCandidateIndex = p.nextCandidateIndex()
 
 	p.state.CurrentModelIndex = 0
 	if p.state.CurrentCandidateIndex >= len(p.state.ChannelModelsCandidates) {
@@ -1073,11 +1114,34 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 	return nil
 }
 
+// The pipeline skips CanRetry when the same-channel budget is exhausted.
+// Record channel-wide failures on raw errors too, before status conversion.
+func (p *PersistentOutboundTransformer) skipFailedChannel(err error) bool {
+	ch := p.GetCurrentChannel()
+	if ch == nil || isLocalAdmissionError(err) {
+		return false
+	}
+	status := ExtractStatusCodeFromError(err)
+	if status != http.StatusPaymentRequired && status != 520 &&
+		(status != http.StatusTooManyRequests || channelRetriesOn429(ch)) {
+		return false
+	}
+	p.skipCurrentChannel()
+	return true
+}
+
+func (p *PersistentOutboundTransformer) skipCurrentChannel() {
+	if p.state.skippedChannels == nil {
+		p.state.skippedChannels = make(map[int]bool)
+	}
+	p.state.skippedChannels[p.GetCurrentChannel().ID] = true
+}
+
 // CanRetry returns true if the current channel can be retried.
 // It implements the pipeline.ChannelRetryable interface, it just check the error is retryable, the
 // pipeline will ensure the maxSameChannelRetries is not exceeded.
 func (p *PersistentOutboundTransformer) CanRetry(err error) bool {
-	if p.state.CurrentCandidate == nil {
+	if p.GetCurrentChannel() == nil || p.state.rawChannelFailure {
 		return false
 	}
 
@@ -1115,48 +1179,7 @@ func (p *PersistentOutboundTransformer) CanRetry(err error) bool {
 		return true
 	}
 
-	// 429 Too Many Requests: skip same-channel retry and switch channels.
-	// The upstream is explicitly rate-limiting this channel, so retrying the same
-	// channel would just burn a retry attempt without any chance of success.
-	// Instead, force a channel switch so the next candidate (e.g. a backup channel)
-	// is tried immediately. The load balancer (e.g. ErrorAware strategy) will
-	// deprioritize this channel for subsequent requests and it will naturally
-	// recover as the rate-limit window resets.
-	//
-	// A channel that lists 429 in RetryableStatusCodes opts out: for that channel
-	// the code means "the upstream endpoint is busy", where a same-channel retry
-	// can win the race, so the error falls through to the per-channel check below.
-	if (httpclient.IsRateLimitErr(err) || ExtractStatusCodeFromError(err) == http.StatusTooManyRequests) &&
-		!channelRetriesOn429(p.state.CurrentCandidate.Channel) {
-		log.Debug(context.Background(), "429 rate limit, skipping same-channel retry to switch to next channel",
-			log.Int("channel_id", p.state.CurrentCandidate.Channel.ID),
-		)
-
-		return false
-	}
-
-	// 520 Unknown Error (typically a Cloudflare edge failure with an empty
-	// body): the whole backend edge is unresponsive, so iterating model aliases
-	// on the same channel just burns attempts without any chance of success.
-	// Force a channel switch instead of grinding through the candidate's model
-	// list on a dead backend.
-	if ExtractStatusCodeFromError(err) == 520 {
-		log.Debug(context.Background(), "520 edge error, skipping same-channel retry to switch to next channel",
-			log.Int("channel_id", p.state.CurrentCandidate.Channel.ID),
-		)
-
-		return false
-	}
-
-	// 402 Payment Required (e.g. Cline credit balance exhausted): the account
-	// behind this channel cannot serve any model, so iterating model aliases
-	// on the same channel just burns attempts. Force a channel switch so a
-	// backup channel with a funded account is tried immediately.
-	if ExtractStatusCodeFromError(err) == http.StatusPaymentRequired {
-		log.Debug(context.Background(), "402 payment required, skipping same-channel retry to switch to next channel",
-			log.Int("channel_id", p.state.CurrentCandidate.Channel.ID),
-		)
-
+	if p.skipFailedChannel(err) {
 		return false
 	}
 
@@ -1182,6 +1205,9 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	// left service ends the retry instead of burning the remaining budget
 	// (see retry_channel_refresh.go).
 	if err := p.refreshChannelBeforeRetry(ctx); err != nil {
+		if errors.Is(err, errChannelUnavailableForRetry) {
+			p.skipCurrentChannel()
+		}
 		return err
 	}
 
@@ -1224,7 +1250,7 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	// Otherwise, we're retrying the current (last) model.
 	// It handle the models count less than retry policy.
 	if log.DebugEnabled(ctx) {
-		model := candidate.Models[p.state.CurrentModelIndex].ActualModel
+		model := p.GetCurrentModelID()
 		log.Debug(ctx, "prepared same channel retry for same model",
 			log.Any("channel", candidate.Channel.Name),
 			log.Any("model", model),

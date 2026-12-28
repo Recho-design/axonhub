@@ -1,13 +1,12 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
-
-	"github.com/samber/lo"
-	"github.com/viterin/partial"
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/server/biz"
@@ -29,10 +28,14 @@ type ChannelSelectionTracker interface {
 	IncrementChannelSelection(channelID int)
 }
 
+type ChannelModelSelectionTracker interface {
+	IncrementChannelModelSelection(channelID int, modelID string)
+}
+
 // LoadBalanceStrategy defines the interface for load balancing strategies.
 // Each strategy can score and sort channels based on different criteria.
 //
-// metrics is the channel snapshot the load balancer fetched once for this
+// metrics is the model (or legacy channel) snapshot fetched once for this
 // candidate and shares across all strategies. It is nil when the load balancer
 // has no metrics provider or the fetch failed; strategies that depend on
 // metrics must fall back to a neutral score in that case.
@@ -77,8 +80,6 @@ type ChannelDecision struct {
 	StrategyScores []StrategyScore
 	// FinalRank is the final ranking (1 = highest priority)
 	FinalRank int
-
-	metrics *biz.AggregatedMetrics
 }
 
 // DecisionLog represents a complete load balancing decision.
@@ -189,12 +190,20 @@ func (lb *LoadBalancer) WithRoundRobinHealthFilter(filter *RoundRobinHealthStrat
 	return lb
 }
 
-// candidateScore holds a candidate and its calculated score.
+type healthTier int
+
+const (
+	healthyCandidate healthTier = iota
+	coolingCandidate
+	unavailableCandidate
+)
+
 type candidateScore struct {
 	candidate *ChannelModelsCandidate
 	score     float64
 	index     int
-	metrics   *biz.AggregatedMetrics
+	tier      healthTier
+	decision  *ChannelDecision
 }
 
 // Sort sorts candidates according to the configured strategies.
@@ -211,300 +220,131 @@ func (lb *LoadBalancer) SortWithoutTracking(ctx context.Context, candidates []*C
 	return lb.sort(ctx, candidates, model, stream, topK, false)
 }
 
-// TrackSelection records a selected channel.
+// TrackSelection records the first actual model, with a channel-only fallback for legacy callers.
 func (lb *LoadBalancer) TrackSelection(candidate *ChannelModelsCandidate) {
-	if candidate != nil && candidate.Channel != nil && lb.selectionTracker != nil {
-		lb.selectionTracker.IncrementChannelSelection(candidate.Channel.ID)
+	if candidate != nil && candidate.Channel != nil {
+		trackSelection(lb.selectionTracker, candidate.Channel.ID, healthModelOf(candidate))
 	}
 }
 
-func (lb *LoadBalancer) sort(
-	ctx context.Context,
-	candidates []*ChannelModelsCandidate,
-	model string,
-	stream bool,
-	topK int,
-	trackSelection bool,
-) []*ChannelModelsCandidate {
-	if len(candidates) <= 1 {
-		return candidates
+func trackSelection(tracker ChannelSelectionTracker, channelID int, modelID string) {
+	if models, ok := tracker.(ChannelModelSelectionTracker); ok && modelID != "" {
+		models.IncrementChannelModelSelection(channelID, modelID)
+	} else if tracker != nil {
+		tracker.IncrementChannelSelection(channelID)
 	}
-
-	// Add model information to context for circuit-breaker strategy
-	ctx = contextWithRequestedModel(ctx, model)
-	ctx = contextWithRequestStream(ctx, stream)
-
-	if topK <= 0 || topK >= len(candidates) {
-		topK = len(candidates)
-	}
-
-	// Use debug path if debug mode is enabled
-	debugEnabled := IsDebugEnabled(ctx)
-	if lb.debug || debugEnabled {
-		return lb.sortWithDebug(ctx, candidates, model, topK, trackSelection)
-	}
-
-	// Production path - minimal overhead
-	return lb.sortProduction(ctx, candidates, topK, trackSelection)
 }
 
-// sortProduction is the fast path without debug overhead.
-// Uses partial sorting to efficiently get only the top k candidates.
-func (lb *LoadBalancer) sortProduction(
-	ctx context.Context,
-	candidates []*ChannelModelsCandidate,
-	topK int,
-	trackSelection bool,
-) []*ChannelModelsCandidate {
-	scored := make([]candidateScore, len(candidates))
-	for i, c := range candidates {
-		metrics, _ := lb.candidateMetrics(ctx, c)
-
-		totalScore := 0.0
-		candidateCtx := candidateScoreContext(ctx, c)
-
-		// Apply all strategies
-		for _, strategy := range lb.strategies {
-			totalScore += strategy.Score(candidateCtx, c.Channel, metrics)
-		}
-
-		scored[i] = candidateScore{
-			candidate: c,
-			score:     totalScore,
-			index:     i,
-			metrics:   metrics,
-		}
+func (lb *LoadBalancer) sort(ctx context.Context, candidates []*ChannelModelsCandidate, model string, stream bool, topK int, track bool) []*ChannelModelsCandidate {
+	ranked := lb.rank(ctx, candidates, model, stream, false, topK)
+	result := make([]*ChannelModelsCandidate, len(ranked))
+	for i, item := range ranked {
+		result[i] = item.candidate
 	}
-
-	sortK := topK
-	if lb.roundRobinHealthFilter != nil {
-		sortK = len(scored)
-	}
-
-	// Use partial sort to efficiently get top k candidates
-	// Sort by total score descending (higher score = higher priority)
-	// When scores are equal, use OrderingWeight as tie-breaker (higher weight = higher priority)
-	// Do NOT use channel ID as tie-breaker to avoid deterministic ordering that causes uneven distribution
-	partial.SortFunc(scored, sortK, func(a, b candidateScore) int {
-		if a.score > b.score {
-			return -1
-		} else if a.score < b.score {
-			return 1
-		}
-
-		if lb.weightTieBreaker && a.candidate != nil && b.candidate != nil && a.candidate.Channel != nil && b.candidate.Channel != nil {
-			if a.candidate.Channel.OrderingWeight > b.candidate.Channel.OrderingWeight {
-				return -1
-			} else if a.candidate.Channel.OrderingWeight < b.candidate.Channel.OrderingWeight {
-				return 1
-			}
-		}
-
-		if !lb.weightTieBreaker {
-			if a.index < b.index {
-				return -1
-			} else if a.index > b.index {
-				return 1
-			}
-		}
-
-		return 0
-	})
-
-	selected := scored[:sortK]
-	if lb.roundRobinHealthFilter != nil {
-		selected = lb.prioritizeHealthyRoundRobinScores(ctx, selected)
-	}
-	if len(selected) > topK {
-		selected = selected[:topK]
-	}
-
-	// Extract top k sorted candidates
-	result := lo.Map(selected, func(ch candidateScore, _ int) *ChannelModelsCandidate { return ch.candidate })
-
-	// Increment selection count for the top candidate to ensure subsequent
-	// concurrent requests see the updated count and select different channels
-	if trackSelection && len(result) > 0 {
+	if track && len(result) > 0 {
 		lb.TrackSelection(result[0])
 	}
-
 	return result
 }
 
-func (lb *LoadBalancer) prioritizeHealthyRoundRobinScores(ctx context.Context, scored []candidateScore) []candidateScore {
-	if lb.roundRobinHealthFilter == nil {
-		return scored
-	}
-
-	healthy := make([]candidateScore, 0, len(scored))
-	unhealthy := make([]candidateScore, 0)
-	hardUnavailable := make([]candidateScore, 0)
-
-	for _, score := range scored {
-		if isHardUnavailableScore(score.score) {
-			hardUnavailable = append(hardUnavailable, score)
+// rank shares each snapshot across scoring, health tiers and sticky admission.
+// Ordering by tier then priority is equivalent to concatenating the three
+// partitions of each sorted priority group. Truncate only after sorting.
+func (lb *LoadBalancer) rank(ctx context.Context, candidates []*ChannelModelsCandidate, model string, stream, byPriority bool, topK int) []candidateScore {
+	ctx = contextWithRequestStream(contextWithRequestedModel(ctx, model), stream)
+	started := time.Now()
+	debug := lb != nil && (lb.debug || IsDebugEnabled(ctx))
+	ranked := make([]candidateScore, 0, len(candidates))
+	for i, c := range candidates {
+		if c == nil || c.Channel == nil {
 			continue
 		}
-
-		if lb.roundRobinHealthFilter.IsUnhealthy(score.metrics) {
-			unhealthy = append(unhealthy, score)
-			continue
+		item := candidateScore{candidate: c, index: i}
+		if lb != nil {
+			lb.scoreCandidate(candidateScoreContext(ctx, c), &item, debug, byPriority)
 		}
-
-		healthy = append(healthy, score)
+		ranked = append(ranked, item)
 	}
+	slices.SortStableFunc(ranked, lb.compareCandidates(byPriority))
+	if topK > 0 && topK < len(ranked) {
+		ranked = ranked[:topK]
+	}
+	if debug {
+		decisions := make([]ChannelDecision, len(ranked))
+		for i, item := range ranked {
+			decisions[i] = *item.decision
+			decisions[i].FinalRank = i + 1
+		}
+		lb.logDecision(ctx, candidates, model, decisions, len(decisions), time.Since(started))
+	}
+	return ranked
+}
 
-	result := append(healthy, unhealthy...)
-	return append(result, hardUnavailable...)
+func (lb *LoadBalancer) compareCandidates(byPriority bool) func(candidateScore, candidateScore) int {
+	return func(a, b candidateScore) int {
+		if a.tier != b.tier {
+			return cmp.Compare(a.tier, b.tier)
+		}
+		if byPriority && a.candidate.Priority != b.candidate.Priority {
+			return cmp.Compare(a.candidate.Priority, b.candidate.Priority)
+		}
+		if diff := cmp.Compare(b.score, a.score); diff != 0 {
+			return diff
+		}
+		if lb != nil && lb.weightTieBreaker {
+			if diff := cmp.Compare(b.candidate.Channel.OrderingWeight, a.candidate.Channel.OrderingWeight); diff != 0 {
+				return diff
+			}
+		}
+		return cmp.Compare(a.index, b.index)
+	}
+}
+
+func (lb *LoadBalancer) scoreCandidate(ctx context.Context, item *candidateScore, debug, byPriority bool) {
+	c := item.candidate
+	metrics, err := lb.candidateMetrics(ctx, c)
+	if debug {
+		if err != nil {
+			log.Warn(ctx, "failed to get candidate metrics", log.Int("channel_id", c.Channel.ID), log.String("actual_model", healthModelOf(c)), log.Cause(err))
+		}
+		item.decision = &ChannelDecision{Channel: c.Channel, Candidate: c, OriginalIndex: item.index}
+	}
+	var circuitScored bool
+	for _, strategy := range lb.strategies {
+		score := item.strategyScore(ctx, strategy, metrics)
+		item.score += score
+		// A zero effective weight means the circuit is open and its probe
+		// is not available. Reuse this decision instead of racing a second read.
+		if _, ok := strategy.(*ModelAwareCircuitBreakerStrategy); ok {
+			circuitScored = true
+			if score == 0 {
+				item.tier = unavailableCandidate
+			}
+		}
+	}
+	if debug {
+		item.decision.TotalScore = item.score
+	}
+	if isHardUnavailableScore(item.score) {
+		item.tier = unavailableCandidate
+	} else if !circuitScored && lb.isCandidateUnhealthy(metrics, byPriority) {
+		item.tier = coolingCandidate
+	}
+}
+
+func (item *candidateScore) strategyScore(ctx context.Context, strategy LoadBalanceStrategy, metrics *biz.AggregatedMetrics) float64 {
+	if item.decision == nil {
+		return strategy.Score(ctx, item.candidate.Channel, metrics)
+	}
+	start := time.Now()
+	score, detail := strategy.ScoreWithDebug(ctx, item.candidate.Channel, metrics)
+	detail.Duration = time.Since(start)
+	item.decision.StrategyScores = append(item.decision.StrategyScores, detail)
+	return score
 }
 
 func isHardUnavailableScore(score float64) bool {
 	return score <= rateLimitExhaustedScore/2
-}
-
-// sortWithDebug is the debug path with detailed logging.
-// Uses partial sorting to efficiently get only the top k candidates.
-func (lb *LoadBalancer) sortWithDebug(
-	ctx context.Context,
-	candidates []*ChannelModelsCandidate,
-	model string,
-	topK int,
-	trackSelection bool,
-) []*ChannelModelsCandidate {
-	startTime := time.Now()
-
-	// Calculate detailed scores for each candidate
-	decisions := make([]ChannelDecision, len(candidates))
-	for i, c := range candidates {
-		metrics, err := lb.candidateMetrics(ctx, c)
-		if err != nil {
-			log.Warn(ctx, "failed to get channel metrics, strategies use neutral scores",
-				log.Int("channel_id", c.Channel.ID),
-				log.String("channel_name", c.Channel.Name),
-				log.Cause(err),
-			)
-		}
-
-		totalScore := 0.0
-		strategyScores := make([]StrategyScore, 0, len(lb.strategies))
-		candidateCtx := candidateScoreContext(ctx, c)
-
-		// Apply all strategies and collect detailed scores
-		for _, strategy := range lb.strategies {
-			scoreStart := time.Now()
-		score, strategyScore := strategy.ScoreWithDebug(candidateCtx, c.Channel, metrics)
-			strategyScore.Duration = time.Since(scoreStart)
-			strategyScores = append(strategyScores, strategyScore)
-			totalScore += score
-		}
-
-		decisions[i] = ChannelDecision{
-			Channel:        c.Channel,
-			Candidate:      c,
-			OriginalIndex:  i,
-			TotalScore:     totalScore,
-			StrategyScores: strategyScores,
-			FinalRank:      0, // Will be set after sorting
-			metrics:        metrics,
-		}
-	}
-
-	// Use partial sort to efficiently get top k candidates
-	// Sort by total score descending (higher score = higher priority)
-	// When scores are equal, use OrderingWeight as tie-breaker (higher weight = higher priority)
-	// Do NOT use channel ID as tie-breaker to avoid deterministic ordering that causes uneven distribution
-	sortK := topK
-	if lb.roundRobinHealthFilter != nil {
-		sortK = len(decisions)
-	}
-
-	partial.SortFunc(decisions, sortK, func(a, b ChannelDecision) int {
-		if a.TotalScore > b.TotalScore {
-			return -1
-		} else if a.TotalScore < b.TotalScore {
-			return 1
-		}
-
-		if lb.weightTieBreaker && a.Channel != nil && b.Channel != nil {
-			if a.Channel.OrderingWeight > b.Channel.OrderingWeight {
-				return -1
-			} else if a.Channel.OrderingWeight < b.Channel.OrderingWeight {
-				return 1
-			}
-		}
-
-		if !lb.weightTieBreaker {
-			if a.OriginalIndex < b.OriginalIndex {
-				return -1
-			} else if a.OriginalIndex > b.OriginalIndex {
-				return 1
-			}
-		}
-
-		return 0
-	})
-
-	selected := decisions[:sortK]
-	if lb.roundRobinHealthFilter != nil {
-		selected = lb.prioritizeHealthyRoundRobinDecisions(ctx, selected)
-	}
-	if len(selected) > topK {
-		selected = selected[:topK]
-	}
-
-	// Set final ranks for top k
-	for i := range selected {
-		selected[i].FinalRank = i + 1
-	}
-
-	// Log the decision with all details (only top k)
-	lb.logDecision(ctx, candidates, model, selected, topK, time.Since(startTime))
-
-	result := lo.Map(selected, func(decision ChannelDecision, _ int) *ChannelModelsCandidate {
-		// Find the corresponding candidate by channel ID
-		for _, c := range candidates {
-			if c.Channel.ID == decision.Channel.ID {
-				return c
-			}
-		}
-
-		return nil
-	})
-
-	// Increment selection count for the top candidate to ensure subsequent
-	// concurrent requests see the updated count and select different channels
-	if trackSelection && len(result) > 0 {
-		lb.TrackSelection(result[0])
-	}
-
-	return result
-}
-
-func (lb *LoadBalancer) prioritizeHealthyRoundRobinDecisions(ctx context.Context, decisions []ChannelDecision) []ChannelDecision {
-	if lb.roundRobinHealthFilter == nil {
-		return decisions
-	}
-
-	healthy := make([]ChannelDecision, 0, len(decisions))
-	unhealthy := make([]ChannelDecision, 0)
-	hardUnavailable := make([]ChannelDecision, 0)
-
-	for _, decision := range decisions {
-		if isHardUnavailableScore(decision.TotalScore) {
-			hardUnavailable = append(hardUnavailable, decision)
-			continue
-		}
-
-		if lb.roundRobinHealthFilter.IsUnhealthy(decision.metrics) {
-			unhealthy = append(unhealthy, decision)
-			continue
-		}
-
-		healthy = append(healthy, decision)
-	}
-
-	result := append(healthy, unhealthy...)
-	return append(result, hardUnavailable...)
 }
 
 // channelMetrics fetches the channel's metrics snapshot once so every strategy
@@ -523,34 +363,26 @@ func (lb *LoadBalancer) channelMetrics(ctx context.Context, channel *biz.Channel
 	return metrics, nil
 }
 
-// candidateMetrics returns the scoring snapshot for one candidate: the
-// channel-level snapshot with the health fields (ConsecutiveFailures,
-// LastFailureAt) replaced by the health of the candidate's first upstream
-// model when the provider tracks per-model health. Load signals such as
-// RequestCount or latency stay channel-level, so round-robin and latency
-// strategies keep their channel-wide view, while health-aware strategies
-// (ErrorAware, RoundRobinHealth) score the exact model the candidate will
-// attempt first. Models were already health-ordered upstream in
-// selectModelCandidates, so the first model carries the freshest health of
-// every retryable model.
+// candidateMetrics uses the complete model snapshot, including load and latency.
 func (lb *LoadBalancer) candidateMetrics(ctx context.Context, candidate *ChannelModelsCandidate) (*biz.AggregatedMetrics, error) {
-	if candidate == nil {
+	if candidate == nil || candidate.Channel == nil {
 		return nil, nil
 	}
 
-	metrics, err := lb.channelMetrics(ctx, candidate.Channel)
-	if err != nil || metrics == nil {
-		return metrics, err
+	if provider, ok := lb.metricsProvider.(ChannelModelMetricsProvider); ok {
+		if modelID := healthModelOf(candidate); modelID != "" {
+			return provider.GetChannelModelMetrics(ctx, candidate.Channel.ID, modelID)
+		}
 	}
 
-	if modelMetrics, ok := lookupModelMetrics(ctx, lb.metricsProvider, candidate.Channel.ID, healthModelOf(candidate)); ok {
-		composed := metrics.Clone()
-		composed.ConsecutiveFailures = modelMetrics.ConsecutiveFailures
-		composed.LastFailureAt = modelMetrics.LastFailureAt
-		return composed, nil
-	}
+	return lb.channelMetrics(ctx, candidate.Channel)
+}
 
-	return metrics, nil
+func (lb *LoadBalancer) isCandidateUnhealthy(metrics *biz.AggregatedMetrics, byPriority bool) bool {
+	if lb.roundRobinHealthFilter != nil {
+		return lb.roundRobinHealthFilter.IsUnhealthy(metrics)
+	}
+	return byPriority && NewFailoverHealthStrategy().IsUnhealthy(metrics)
 }
 
 // logDecision logs the complete load balancing decision.
@@ -563,6 +395,7 @@ func (lb *LoadBalancer) logDecision(ctx context.Context, candidates []*ChannelMo
 			log.Int("selected_channels", topK),
 			log.Duration("duration", totalDuration),
 			log.Int("top_channel_id", topChannel.Channel.ID),
+			log.String("top_actual_model", healthModelOf(topChannel.Candidate)),
 			log.String("top_channel_name", topChannel.Channel.Name),
 			log.Float64("top_channel_score", topChannel.TotalScore),
 			log.String("model", model),
@@ -583,6 +416,7 @@ func (lb *LoadBalancer) logDecision(ctx context.Context, candidates []*ChannelMo
 		log.Info(ctx, "Channel load balancing details",
 			log.Int("channel_id", info.Channel.ID),
 			log.String("channel_name", info.Channel.Name),
+			log.String("actual_model", healthModelOf(info.Candidate)),
 			log.Float64("total_score", info.TotalScore),
 			log.Int("final_rank", info.FinalRank),
 			log.Any("strategy_breakdown", strategySummary),

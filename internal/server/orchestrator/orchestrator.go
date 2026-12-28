@@ -63,13 +63,10 @@ func NewChatCompletionOrchestrator(
 		rateLimitStrategy,
 	)
 
-	// Failover keeps the metrics provider: the round-robin health filter reads
-	// the per-candidate snapshot (channel load plus first-model health) to push
-	// exhausted candidates behind healthy ones. Circuit-breaker strategies never
-	// read channel metrics, so that load balancer skips the fetch entirely.
+	// Fail over after the first recent failure of the actual upstream model.
 	failoverLoadBalancer := NewLoadBalancer(channelService, channelService,
-		NewWeightStrategy(), NewRandomStrategy(), rateLimitStrategy,
-	).WithRoundRobinHealthFilter(NewRoundRobinHealthStrategy())
+		NewWeightStrategy(), rateLimitStrategy,
+	).WithRoundRobinHealthFilter(NewFailoverHealthStrategy())
 
 	circuitBreakerLoadBalancer := NewLoadBalancer(nil, channelService,
 		NewWeightStrategy(), NewModelAwareCircuitBreakerStrategy(modelCircuitBreaker), rateLimitStrategy)
@@ -493,6 +490,9 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		continuation.accept(ctx)
 	}
 	lifecycleOwner.Close()
+	if result.Response != nil {
+		recordStickyOutcome(ctx, state, state.Perf, true)
+	}
 
 	return ChatCompletionResult{
 		Route:                         route,

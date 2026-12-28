@@ -129,13 +129,14 @@ func TestDefaultSelector_Select_AggregateSameChannelSamePriority(t *testing.T) {
 	result, err := selector.Select(ctx, req)
 	require.NoError(t, err)
 
-	require.Len(t, result, 1)
-	require.Equal(t, ch.ID, result[0].Channel.ID)
-	require.Equal(t, 1, result[0].Priority)
-	require.Len(t, result[0].Models, 2)
-
-	actualModels := []string{result[0].Models[0].ActualModel, result[0].Models[1].ActualModel}
-	require.ElementsMatch(t, []string{"gpt-4", "gpt-3.5-turbo"}, actualModels)
+	require.Len(t, result, 2)
+	for _, candidate := range result {
+		require.Equal(t, ch.ID, candidate.Channel.ID)
+		require.Equal(t, 1, candidate.Priority)
+		require.Len(t, candidate.Models, 1)
+	}
+	require.Equal(t, "gpt-4", result[0].Models[0].ActualModel)
+	require.Equal(t, "gpt-3.5-turbo", result[1].Models[0].ActualModel)
 }
 
 func TestDefaultSelector_Select_DeduplicateAcrossConditionalAssociationsByActualModel(t *testing.T) {

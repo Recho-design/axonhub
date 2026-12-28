@@ -4,6 +4,7 @@
 //	internal/server/api/realtime.go
 //	internal/server/biz/realtime_billing.go
 //	internal/server/orchestrator/candidates.go
+//	internal/server/orchestrator/performance.go
 //	llm/realtime/adapter.go
 //
 // 注意事项:
@@ -97,6 +98,7 @@ type RealtimeTarget struct {
 	Channel                 *biz.Channel
 	Model, ClientModel, URL string
 	RoutingModel            string
+	routingPolicy           EffectiveRoutingPolicy
 	Price                   *biz.RealtimePriceSnapshot
 	APIKey                  *ent.APIKey
 	Native                  bool
@@ -163,9 +165,13 @@ func (s *RealtimeService) prepare(ctx context.Context, model string, native, tra
 			probe := false
 			circuitBreakerEnabled := routingPolicy.LoadBalancerStrategy == biz.LoadBalancerStrategyCircuitBreaker && s.modelCircuitBreaker != nil
 			if circuitBreakerEnabled {
-				stats := s.modelCircuitBreaker.GetModelCircuitBreakerStats(ctx, candidate.Channel.ID, mapped)
+				modelID := route.entry.ActualModel
+				if modelID == "" {
+					modelID = mapped
+				}
+				stats := s.modelCircuitBreaker.GetModelCircuitBreakerStats(ctx, candidate.Channel.ID, modelID)
 				if stats.State == biz.StateOpen {
-					if !s.modelCircuitBreaker.TryBeginProbe(ctx, candidate.Channel.ID, mapped) {
+					if !s.modelCircuitBreaker.TryBeginProbe(ctx, candidate.Channel.ID, modelID) {
 						probeBlocked = true
 						continue
 					}
@@ -173,7 +179,7 @@ func (s *RealtimeService) prepare(ctx context.Context, model string, native, tra
 				}
 			}
 			if loadBalancer := s.LoadBalancers[routingPolicy.LoadBalancerStrategy]; loadBalancer != nil {
-				loadBalancer.TrackSelection(candidate)
+				trackSelection(loadBalancer.selectionTracker, candidate.Channel.ID, route.entry.ActualModel)
 			}
 			clientEventsPerSecond := 0
 			if candidate.Channel.Settings != nil && candidate.Channel.Settings.Realtime != nil && candidate.Channel.Settings.Realtime.ClientEventsPerSecond != nil {
@@ -187,6 +193,7 @@ func (s *RealtimeService) prepare(ctx context.Context, model string, native, tra
 				Model:                 route.entry.ActualModel,
 				ClientModel:           model,
 				RoutingModel:          mapped,
+				routingPolicy:         routingPolicy,
 				URL:                   route.url,
 				Price:                 route.price,
 				APIKey:                key,
@@ -211,7 +218,7 @@ func (s *RealtimeService) ReleaseRealtimeProbe(target *RealtimeTarget) {
 	if s.modelCircuitBreaker == nil || target == nil || !target.CircuitBreakerProbe || target.Channel == nil {
 		return
 	}
-	s.modelCircuitBreaker.EndProbe(target.Channel.ID, target.RoutingModel)
+	s.modelCircuitBreaker.EndProbe(target.Channel.ID, realtimeTargetModel(target))
 	target.CircuitBreakerProbe = false
 }
 
@@ -232,11 +239,12 @@ func (s *RealtimeService) RecordRealtimeSuccessAt(ctx context.Context, target *R
 		}
 		s.Channels.RecordRealtimePerformance(ctx, perf)
 	}
+	s.recordRealtimeSticky(ctx, target, true)
 	if s.modelCircuitBreaker == nil || !target.CircuitBreakerEnabled {
 		return
 	}
+	s.modelCircuitBreaker.RecordSuccess(ctx, target.Channel.ID, realtimeTargetModel(target))
 	s.ReleaseRealtimeProbe(target)
-	s.modelCircuitBreaker.RecordSuccess(ctx, target.Channel.ID, target.RoutingModel)
 }
 
 func (s *RealtimeService) RecordRealtimeFailure(ctx context.Context, target *RealtimeTarget) {
@@ -252,12 +260,30 @@ func (s *RealtimeService) RecordRealtimeFailureAt(ctx context.Context, target *R
 		perf.MarkFailed(0)
 		s.Channels.RecordRealtimePerformance(ctx, perf)
 	}
+	s.recordRealtimeSticky(ctx, target, false)
 	if s.modelCircuitBreaker == nil || !target.CircuitBreakerEnabled {
 		return
 	}
-	wasProbe := target.CircuitBreakerProbe
+	s.modelCircuitBreaker.RecordError(ctx, target.Channel.ID, realtimeTargetModel(target), target.CircuitBreakerProbe)
 	s.ReleaseRealtimeProbe(target)
-	s.modelCircuitBreaker.RecordError(ctx, target.Channel.ID, target.RoutingModel, wasProbe)
+}
+
+func (s *RealtimeService) recordRealtimeSticky(ctx context.Context, target *RealtimeTarget, success bool) {
+	if target.APIKey == nil {
+		return
+	}
+	route := biz.StickyTarget{ChannelID: target.Channel.ID, ActualModel: target.Model}
+	updateStickyTarget(ctx, s.Requests, target.routingPolicy, target.APIKey.ID, target.RoutingModel, route, success)
+}
+
+func realtimeTargetModel(target *RealtimeTarget) string {
+	if target == nil {
+		return ""
+	}
+	if target.Model != "" {
+		return target.Model
+	}
+	return target.RoutingModel
 }
 
 func newRealtimePerformanceRecord(target *RealtimeTarget, started time.Time, firstOutput *time.Time, completionTokens int64) *biz.PerformanceRecord {
@@ -266,6 +292,7 @@ func newRealtimePerformanceRecord(target *RealtimeTarget, started time.Time, fir
 	}
 	perf := &biz.PerformanceRecord{
 		ChannelID: target.Channel.ID,
+		Model:     realtimeTargetModel(target),
 		StartTime: started,
 		Stream:    true,
 	}
@@ -1467,11 +1494,10 @@ func newRealtimeLoadBalancers(channels *biz.ChannelService, limiterManager *Chan
 			NewLatencyAwareStrategy(),
 			rateLimitStrategy,
 		),
-		biz.LoadBalancerStrategyFailover: NewLoadBalancer(nil, channels,
+		biz.LoadBalancerStrategyFailover: NewLoadBalancer(channels, channels,
 			NewWeightStrategy(),
-			NewRandomStrategy(),
 			rateLimitStrategy,
-		),
+		).WithRoundRobinHealthFilter(NewFailoverHealthStrategy()),
 		biz.LoadBalancerStrategyCircuitBreaker: NewLoadBalancer(nil, channels,
 			NewWeightStrategy(),
 			NewModelAwareCircuitBreakerStrategy(modelCircuitBreaker),

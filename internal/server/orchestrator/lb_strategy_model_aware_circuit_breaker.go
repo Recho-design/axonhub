@@ -17,7 +17,7 @@ type ModelCircuitBreakerProvider interface {
 }
 
 // ModelAwareCircuitBreakerStrategy implements a load balancing strategy that considers model circuit breaker status.
-// It adjusts channel scores based on the state of the requested model on each channel.
+// It uses the actual upstream model, falling back to the request for legacy candidates.
 type ModelAwareCircuitBreakerStrategy struct {
 	cbProvider ModelCircuitBreakerProvider
 	maxScore   float64
@@ -36,11 +36,17 @@ func (s *ModelAwareCircuitBreakerStrategy) Name() string {
 	return "ModelAwareCircuitBreaker"
 }
 
+func circuitModel(ctx context.Context) string {
+	if model := candidateModelFromContext(ctx); model != "" {
+		return model
+	}
+	return requestedModelFromContext(ctx)
+}
+
 // Score calculates the score based on model circuit breaker status.
 // This is the production path with minimal overhead.
 func (s *ModelAwareCircuitBreakerStrategy) Score(ctx context.Context, channel *biz.Channel, _ *biz.AggregatedMetrics) float64 {
-	// Get the requested model from context
-	modelID := requestedModelFromContext(ctx)
+	modelID := circuitModel(ctx)
 	if modelID == "" {
 		// If no specific model is requested, return neutral score
 		return s.maxScore * 0.5
@@ -65,8 +71,7 @@ func (s *ModelAwareCircuitBreakerStrategy) Score(ctx context.Context, channel *b
 func (s *ModelAwareCircuitBreakerStrategy) ScoreWithDebug(ctx context.Context, channel *biz.Channel, _ *biz.AggregatedMetrics) (float64, StrategyScore) {
 	startTime := time.Now()
 
-	// Get the requested model from context
-	modelID := requestedModelFromContext(ctx)
+	modelID := circuitModel(ctx)
 
 	details := map[string]any{
 		"channel_id": channel.ID,

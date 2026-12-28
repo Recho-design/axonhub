@@ -122,7 +122,7 @@ func NewChannelService(params ChannelServiceParams) *ChannelService {
 		EventBus:                  params.EventBus,
 		httpClient:                params.HttpClient,
 		channelPerfMetrics:        make(map[int]*channelMetrics),
-		channelModelHealth:        make(map[channelModelKey]*channelModelHealth),
+		channelModelHealth:        make(map[channelModelKey]*channelModelMetrics),
 		apiKeyErrorCounts:         make(map[int]map[string]map[int]int),
 		apiKeyRuleActionsInFlight: make(map[int]map[string]bool),
 		perfCh:                    make(chan *PerformanceRecord, 1024),
@@ -206,7 +206,7 @@ type ChannelService struct {
 	// channelModelHealth stores health counters for each channel and upstream model.
 	// The map lock protects lookups and publication; each health entry has its own
 	// mutex for mutable counters.
-	channelModelHealth     map[channelModelKey]*channelModelHealth
+	channelModelHealth     map[channelModelKey]*channelModelMetrics
 	channelModelHealthLock sync.RWMutex
 
 	// apiKeyErrorCounts stores consecutive auto-disable counters.
@@ -288,7 +288,7 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 
 	entities, err := svc.entFromContext(ctx).Channel.Query().
 		Where(channel.StatusEQ(channel.StatusEnabled)).
-		Order(ent.Desc(channel.FieldOrderingWeight)).
+		Order(ent.Desc(channel.FieldOrderingWeight), ent.Asc(channel.FieldID)).
 		All(ctx)
 	if err != nil {
 		return current, lastUpdate, false, err
