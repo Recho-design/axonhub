@@ -208,19 +208,28 @@ func (m *ContentErrorMatcher) DetectContentErrorInBody(body []byte) *ContentErro
 	}
 
 	if candidates := gjson.GetBytes(body, "candidates"); candidates.IsArray() {
-		return m.detectGeminiContentError(candidates)
+		if match := m.detectGeminiContentError(candidates); match != nil {
+			return match
+		}
 	}
 
 	if output := gjson.GetBytes(body, "output"); output.IsArray() {
-		return m.detectResponsesContentError(output)
+		if match := m.detectResponsesContentError(output); match != nil {
+			return match
+		}
 	}
 
 	// Gemini Interactions can include user input and function results alongside replies.
+	// Stream aggregation stores each delta as a separate text block, so join them first.
 	for _, step := range gjson.GetBytes(body, "steps").Array() {
 		if step.Get("type").String() != "model_output" {
 			continue
 		}
-		if match := m.detectJSONContentError(step.Get("content")); match != nil {
+		var text strings.Builder
+		for _, part := range jsonContentTexts(step.Get("content")) {
+			text.WriteString(part)
+		}
+		if match := m.MatchContent(text.String()); match != nil {
 			return match
 		}
 	}
