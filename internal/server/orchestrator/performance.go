@@ -160,6 +160,12 @@ func (m *performanceRecording) OnOutboundRawError(ctx context.Context, err error
 	} else {
 		errorCode := ExtractErrorCode(err)
 		perf.MarkFailedWithMessage(errorCode, extractErrorMessageForMatching(err))
+		// A buffered response can fail after its upstream stream reached a
+		// successful terminal event. Preserve the rejection through stream close.
+		if !perf.Stream && errors.Is(err, pipeline.ErrContentErrorMatch) {
+			m.outbound.state.ContentErrorMatched = true
+			m.outbound.state.ContentErrorMessage = perf.ErrorMessage
+		}
 		recordStickyOutcome(ctx, m.outbound.state, perf, false)
 	}
 
@@ -333,8 +339,12 @@ func (s *recordPerformanceStream) Err() error {
 	return s.stream.Err()
 }
 
-// ExtractErrorCode extracts HTTP error code from error.
+// ExtractErrorCode classifies failures for performance records and auto-disable rules.
 func ExtractErrorCode(err error) int {
+	if errors.Is(err, pipeline.ErrContentErrorMatch) {
+		return pipeline.StatusCodeContentError
+	}
+
 	// Check if error is an HTTP error
 	httpErr := &httpclient.Error{}
 	if errors.As(err, &httpErr) {

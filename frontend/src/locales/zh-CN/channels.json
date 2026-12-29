@@ -1126,7 +1126,7 @@
   "channels.dialogs.apiKeyRules.ruleLabel": "规则 #{{index}}",
   "channels.dialogs.apiKeyRules.addRule": "添加规则",
   "channels.dialogs.apiKeyRules.fields.statusCodes": "HTTP 状态码",
-  "channels.dialogs.apiKeyRules.fields.statusCodesPlaceholder": "例如 401, 403, 429",
+  "channels.dialogs.apiKeyRules.fields.statusCodesPlaceholder": "例如 401, 403, 429, 600",
   "channels.dialogs.apiKeyRules.fields.keywordPatterns": "响应关键词或正则",
   "channels.dialogs.apiKeyRules.fields.keywordPatternsPlaceholder": "每行一个关键词或正则表达式",
   "channels.dialogs.apiKeyRules.fields.times": "连续错误次数",

@@ -187,6 +187,7 @@
   "system.retry.emptyResponseDetection.description": "启用后，系统会预读流式响应事件来检测空回（未生成任何内容）。如果检测到空回，会将其视为一次失败尝试，供后续重试处理使用。",
   "system.retry.contentErrorDetection.label": "回复内容错误检测",
   "system.retry.contentErrorDetection.description": "检测上游在回复内容中混入的文本错误。",
+  "system.retry.contentErrorDetection.autoDisableHint": "命中设定语句时，内部错误码统一记为 600（外部接口仍返回 502）。可在下方「自动禁用规则」中填写 600 触发连续多次自动禁用；如需针对特定语句分别设置，可搭配关键词（匹配对象为命中的检测规则文本）。",
   "system.retry.contentErrorDetection.patterns.add": "添加规则",
   "system.retry.contentErrorDetection.patterns.emptyTitle": "暂无规则",
   "system.retry.contentErrorDetection.patterns.regexPlaceholder": "输入正则表达式（例如：^Error: .*）",

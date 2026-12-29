@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/pkg/ringbuffer"
 	"github.com/looplj/axonhub/internal/pkg/xtime"
+	"github.com/looplj/axonhub/llm/pipeline"
 )
 
 const (
@@ -999,6 +1000,10 @@ func (svc *ChannelService) IncrementChannelModelSelection(channelID int, modelID
 }
 
 func deriveErrorMessage(errorCode int) string {
+	if errorCode == pipeline.StatusCodeContentError {
+		return "Content Error Match"
+	}
+
 	if text := http.StatusText(errorCode); text != "" {
 		return text
 	}
@@ -1117,6 +1122,11 @@ func (m *PerformanceRecord) MarkFailed(errorCode int) {
 // MarkFailedWithMessage records the provider error text used by keyword rules.
 func (m *PerformanceRecord) MarkFailedWithMessage(errorCode int, errorMessage string) {
 	m.MarkFailed(errorCode)
+	// A late content match is a provider failure even if an earlier stream
+	// event reported cancellation. Canceled attempts skip auto-disable rules.
+	if errorCode == pipeline.StatusCodeContentError {
+		m.Canceled = false
+	}
 	m.ErrorMessage = errorMessage
 }
 

@@ -283,6 +283,9 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 	// once the source ends.
 	contentErrorMatcher := contentErrorMatcherFor(retryPolicy.ContentErrorDetection)
 	state.ContentErrorDetection = contentErrorMatcher
+	if contentErrorMatcher != nil {
+		pipelineOpts = append(pipelineOpts, pipeline.WithContentErrorDetection(contentErrorMatcher))
+	}
 
 	// Only apply retry if policy is enabled
 	if retryPolicy.Enabled {
@@ -294,10 +297,6 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 
 		if retryPolicy.EmptyResponseDetection {
 			pipelineOpts = append(pipelineOpts, pipeline.WithEmptyResponseDetection())
-		}
-
-		if contentErrorMatcher != nil {
-			pipelineOpts = append(pipelineOpts, pipeline.WithContentErrorDetection(contentErrorMatcher))
 		}
 
 		pipelineOpts = append(pipelineOpts, pipeline.WithResponseTimeouts(

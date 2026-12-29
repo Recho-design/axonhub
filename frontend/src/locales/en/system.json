@@ -187,6 +187,7 @@
   "system.retry.emptyResponseDetection.description": "When enabled, the system pre-reads stream events to detect empty responses (no content generated). If detected, the empty response is treated as a failed attempt for subsequent retry handling.",
   "system.retry.contentErrorDetection.label": "Reply Content Error Detection",
   "system.retry.contentErrorDetection.description": "Detect textual errors mixed into upstream response content.",
+  "system.retry.contentErrorDetection.autoDisableHint": "When a configured pattern matches, the internal error code is recorded as 600 (external API responses still return 502). Add 600 in the Auto Disable rules below to trigger automatic disabling after consecutive hits; combine it with keywords (matched against the hit detection rule text) to target specific patterns.",
   "system.retry.contentErrorDetection.patterns.add": "Add Rule",
   "system.retry.contentErrorDetection.patterns.emptyTitle": "No rules yet",
   "system.retry.contentErrorDetection.patterns.regexPlaceholder": "Enter a regular expression (e.g. ^Error: .*)",

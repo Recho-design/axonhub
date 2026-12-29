@@ -184,8 +184,21 @@ export function coerceApiKeyAutoDisableMode(value: unknown): unknown {
   return value === '' ? null : value;
 }
 
+export const CONTENT_ERROR_STATUS_CODE = 600;
+
+export function isValidAutoDisableStatusCode(code: number): boolean {
+  return Number.isInteger(code) && ((code >= 100 && code <= 599) || code === CONTENT_ERROR_STATUS_CODE);
+}
+
 export const apiKeyAutoDisableRuleSchema = z.object({
-  statusCodes: z.array(z.number().int().min(100).max(599)).optional().nullable(),
+  statusCodes: z
+    .array(
+      z.number().int().refine(isValidAutoDisableStatusCode, {
+        message: `Status code must be between 100 and 599, or ${CONTENT_ERROR_STATUS_CODE}`,
+      })
+    )
+    .optional()
+    .nullable(),
   keywordPatterns: z.array(z.string()).optional().nullable(),
   times: z.number().int().min(1),
   action: apiKeyAutoDisableActionSchema,

@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 
@@ -104,7 +103,7 @@ func contentErrorDetectionMiddleware(
 // the response body, not to the request record.
 func streamContentErrorMessage(match *pipeline.ContentErrorMatchError) string {
 	return fmt.Sprintf(
-		"upstream streamed a 200 response containing error content (matched pattern: %q)",
+		"upstream streamed a 200 response containing error content (matched pattern: %s)",
 		match.Pattern,
 	)
 }
@@ -151,7 +150,7 @@ func (ts *OutboundPersistentStream) detectStreamContentError(ctx context.Context
 	// failed (instead of the success marked by the terminal event) is what the
 	// error-aware and round-robin health strategies observe.
 	if ts.perf != nil {
-		ts.perf.MarkFailedWithMessage(http.StatusBadGateway, message)
+		ts.perf.MarkFailedWithMessage(pipeline.StatusCodeContentError, message)
 	}
 }
 

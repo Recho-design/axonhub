@@ -124,37 +124,13 @@ func (p *pipeline) autoAggregateStream(
 		return nil, err
 	}
 
-	if len(chunks) == 0 {
-		p.applyRawErrorResponseMiddlewares(ctx, ErrEmptyStreamChunks)
-		return nil, ErrEmptyStreamChunks
-	}
-
-	body, _, err := p.Inbound.AggregateStreamChunks(ctx, chunks)
+	body, err := p.aggregateStreamBody(ctx, chunks)
 	if err != nil {
 		p.applyRawErrorResponseMiddlewares(ctx, err)
 		return nil, err
 	}
 
-	if len(body) == 0 {
-		p.applyRawErrorResponseMiddlewares(ctx, ErrEmptyAggregatedBody)
-		return nil, ErrEmptyAggregatedBody
-	}
-
-	responseHeaders := http.Header{
-		"Content-Type":  []string{"application/json"},
-		"Cache-Control": []string{"no-cache"},
-	}
-	responseHeaders = httpclient.MergeForwardResponseHeaders(responseHeaders, upstreamHeaders)
-	for _, chunk := range chunks {
-		if chunk == nil {
-			continue
-		}
-		if value := chunk.Headers.Get("X-Codex-Turn-State"); value != "" {
-			responseHeaders.Set("X-Codex-Turn-State", value)
-			break
-		}
-	}
-
+	responseHeaders := aggregatedResponseHeaders(upstreamHeaders, chunks)
 	resp := &httpclient.Response{
 		StatusCode: http.StatusOK,
 		Headers:    responseHeaders,
@@ -172,6 +148,50 @@ func (p *pipeline) autoAggregateStream(
 	}
 
 	return resp, nil
+}
+
+func (p *pipeline) aggregateStreamBody(ctx context.Context, chunks []*httpclient.StreamEvent) ([]byte, error) {
+	if len(chunks) == 0 {
+		return nil, ErrEmptyStreamChunks
+	}
+	body, _, err := p.Inbound.AggregateStreamChunks(ctx, chunks)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) == 0 {
+		return nil, ErrEmptyAggregatedBody
+	}
+
+	// Aggregation produces the client body directly, bypassing notStream's
+	// llm.Response check. Reject it before any middleware publishes success.
+	if match := p.contentErrorMatcher.DetectContentErrorInBody(body); match != nil {
+		slog.WarnContext(ctx, "auto-aggregated response content matched an error pattern",
+			slog.String("pattern", match.Pattern),
+			slog.Bool("regex", match.Regex),
+		)
+		return nil, WrapContentErrorMatch(match)
+	}
+
+	return body, nil
+}
+
+func aggregatedResponseHeaders(upstreamHeaders http.Header, chunks []*httpclient.StreamEvent) http.Header {
+	responseHeaders := http.Header{
+		"Content-Type":  []string{"application/json"},
+		"Cache-Control": []string{"no-cache"},
+	}
+	responseHeaders = httpclient.MergeForwardResponseHeaders(responseHeaders, upstreamHeaders)
+	for _, chunk := range chunks {
+		if chunk == nil {
+			continue
+		}
+		if value := chunk.Headers.Get("X-Codex-Turn-State"); value != "" {
+			responseHeaders.Set("X-Codex-Turn-State", value)
+			break
+		}
+	}
+
+	return responseHeaders
 }
 
 func preserveCodexTurnStateHeader(dst, src *httpclient.Response) {

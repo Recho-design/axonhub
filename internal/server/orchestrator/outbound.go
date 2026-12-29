@@ -101,7 +101,9 @@ func NewOutboundPersistentStream(
 		terminalTracker: NewStreamTerminalTrackerForRequest(request, state),
 		lifecycle:       streamLifecycleFromContext(ctx),
 	}
-	if state != nil {
+	// The pipeline checks the final client body for auto-aggregated requests.
+	// Only client-facing streams need a second-stage check at close.
+	if state != nil && (perf == nil || perf.Stream) {
 		s.contentErrorMatcher = state.ContentErrorDetection
 	}
 	if s.lifecycle != nil {
@@ -233,6 +235,9 @@ func (ts *OutboundPersistentStream) closeSource() error {
 
 func (ts *OutboundPersistentStream) finalizeClose() error {
 	ctx := ts.ctx
+	if ts.contentErrorDetected() {
+		ts.terminalError = ts.state.ContentErrorMessage
+	}
 
 	log.Debug(ctx, "Closing persistent stream", log.Int("chunk_count", len(ts.responseChunks)), log.Bool("execution_completed", ts.terminalState == streamTerminalCompleted))
 
@@ -429,7 +434,7 @@ func (ts *OutboundPersistentStream) persistResponseChunks(ctx context.Context, s
 			// Aggregation failure must not discard a known terminal outcome or
 			// overwrite it with a local processing error. Persist status separately
 			// without trusting any partial response or usage returned with the error.
-			status := ts.terminalState.executionStatus()
+			status := ts.executionStatus()
 			if updateErr := ts.RequestService.UpdateRequestExecutionStatusWithMetrics(
 				persistCtx, ts.requestExec, status, ts.terminalError, nil, ts.failureLatencyMetrics(), ts.upstreamModelID,
 				ts.responseHeaders(), ts.responseChunks...,
@@ -546,15 +551,10 @@ func (ts *OutboundPersistentStream) persistAggregatedResponse(ctx context.Contex
 		}
 	}
 
-	status := ts.terminalState.executionStatus()
-	if ts.contentErrorDetected() {
-		status = requestexecution.StatusFailed
-	}
-
 	err := ts.RequestService.UpdateRequestExecutionFinalized(
 		ctx,
 		ts.requestExec,
-		status,
+		ts.executionStatus(),
 		ts.terminalError,
 		meta.ID,
 		responseBody,
@@ -571,6 +571,13 @@ func (ts *OutboundPersistentStream) persistAggregatedResponse(ctx context.Contex
 			log.Any("status", status),
 		)
 	}
+}
+
+func (ts *OutboundPersistentStream) executionStatus() requestexecution.Status {
+	if ts.contentErrorDetected() {
+		return requestexecution.StatusFailed
+	}
+	return ts.terminalState.executionStatus()
 }
 
 func (s streamTerminalState) executionStatus() requestexecution.Status {
@@ -758,6 +765,8 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 
 	p.state.CurrentCandidate = candidate
 	p.state.OutboundAttempt++
+	// A retry may switch from a pass-through body to an aggregated stream.
+	p.state.RawProviderResponse = nil
 	p.state.ContentErrorMatched = false
 	p.state.ContentErrorMessage = ""
 	p.state.StreamCompleted = false

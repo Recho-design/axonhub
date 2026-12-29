@@ -31,6 +31,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/events"
 	"github.com/looplj/axonhub/internal/server/scheduler"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/transformer"
 	xaisubscription "github.com/looplj/axonhub/llm/transformer/xai/subscription"
 )
@@ -928,6 +929,10 @@ func NormalizeAPIKeyAutoDisableRules(policies *objects.ChannelPolicies) error {
 	return nil
 }
 
+func isValidAutoDisableStatusCode(code int) bool {
+	return (code >= 100 && code <= 599) || code == pipeline.StatusCodeContentError
+}
+
 // normalizeAutoDisableRules validates a rule list. Global retry policy uses
 // allowDelete=false so permanent_disable_delete is rejected there.
 func normalizeAutoDisableRules(rules []objects.APIKeyAutoDisableRule, allowDelete bool) ([]objects.APIKeyAutoDisableRule, error) {
@@ -991,7 +996,7 @@ func normalizeAutoDisableRules(rules []objects.APIKeyAutoDisableRule, allowDelet
 
 		codes := slices.Clone(rule.StatusCodes)
 		for _, code := range codes {
-			if code < 100 || code > 599 {
+			if !isValidAutoDisableStatusCode(code) {
 				return nil, fmt.Errorf("API key rule %d has invalid HTTP status code %d", i+1, code)
 			}
 		}

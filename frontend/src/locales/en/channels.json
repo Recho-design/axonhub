@@ -1141,7 +1141,7 @@
   "channels.dialogs.apiKeyRules.ruleLabel": "Rule #{{index}}",
   "channels.dialogs.apiKeyRules.addRule": "Add Rule",
   "channels.dialogs.apiKeyRules.fields.statusCodes": "HTTP Status Codes",
-  "channels.dialogs.apiKeyRules.fields.statusCodesPlaceholder": "e.g. 401, 403, 429",
+  "channels.dialogs.apiKeyRules.fields.statusCodesPlaceholder": "e.g. 401, 403, 429, 600",
   "channels.dialogs.apiKeyRules.fields.keywordPatterns": "Response Keywords or Regex",
   "channels.dialogs.apiKeyRules.fields.keywordPatternsPlaceholder": "One keyword or regex per line",
   "channels.dialogs.apiKeyRules.fields.times": "Consecutive Errors",

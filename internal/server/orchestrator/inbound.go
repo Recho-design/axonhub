@@ -309,6 +309,15 @@ func (ts *InboundPersistentStream) Close() error {
 	ts.closeMu.Unlock()
 	defer close(ts.closeDone)
 
+	// An auto-aggregated reply can be rejected before delivery. Finalize only
+	// this attempt: closing the request lifecycle would cancel any retry.
+	if ts.perf != nil && !ts.perf.Stream && ts.contentErrorDetected() {
+		if ts.lifecycle != nil {
+			ts.lifecycle.closeAttempt()
+		}
+		return ts.stream.Close()
+	}
+
 	// The lifecycle finalizes the upstream attempt before the chain is closed:
 	// closing the chain may cancel the attempt's transport before its tail is read.
 	if ts.lifecycle != nil {

@@ -256,7 +256,8 @@ export function RetrySettings() {
 
           {/* Retry Configuration - Only show when enabled */}
           {formData.enabled && (
-            <div className='space-y-4'>
+            <>
+              <div className='space-y-4'>
               <div className='bg-muted/20 space-y-4 rounded-lg border p-4'>
                 <div className='flex flex-wrap gap-x-8 gap-y-5'>
                   <div className='min-w-56 flex-1 space-y-2'>
@@ -407,69 +408,70 @@ export function RetrySettings() {
                   onCheckedChange={(checked) => handleInputChange('emptyResponseDetection', checked)}
                 />
               </div>
-
-              <Separator />
-
-              {/* Content Error Detection */}
-              <div id='content-error-detection' className='space-y-4'>
-                <div className='flex items-center justify-between'>
-                  <div className='space-y-0.5'>
-                    <Label htmlFor='content-error-detection-enabled' className='text-base'>
-                      {t('system.retry.contentErrorDetection.label')}
-                    </Label>
-                    <div className='text-muted-foreground text-sm'>{t('system.retry.contentErrorDetection.description')}</div>
-                  </div>
-                  <Switch
-                    id='content-error-detection-enabled'
-                    checked={formData.contentErrorDetection?.enabled || false}
-                    onCheckedChange={(checked) => handleContentErrorDetectionChange('enabled', checked)}
-                  />
-                </div>
-
-                {formData.contentErrorDetection?.enabled && (
-                  <div className='space-y-4'>
-                    <ContentErrorDetectionEditor
-                      patterns={formData.contentErrorDetection?.patterns || []}
-                      onChange={handleContentErrorPatternsChange}
-                    />
-                  </div>
-                )}
               </div>
-
               <Separator />
+            </>
+          )}
 
-              {/* Auto Disable Channel */}
-              <div id='auto-disable-channel' className='space-y-4'>
-                <div className='flex items-center justify-between'>
-                  <div className='space-y-0.5'>
-                    <Label htmlFor='auto-disable-channel-enabled' className='text-base'>
-                      {t('system.retry.autoDisableChannel.label')}
-                    </Label>
-                    <div className='text-muted-foreground text-sm'>{t('system.retry.autoDisableChannel.description')}</div>
-                  </div>
-                  <Switch
-                    id='auto-disable-channel-enabled'
-                    checked={formData.autoDisableChannel?.enabled || false}
-                    onCheckedChange={(checked) => handleAutoDisableChannelChange('enabled', checked)}
-                  />
-                </div>
+          {/* Content Error Detection */}
+          <div id='content-error-detection' className='space-y-4'>
+            <div className='flex items-center justify-between'>
+              <div className='space-y-0.5'>
+                <Label htmlFor='content-error-detection-enabled' className='text-base'>
+                  {t('system.retry.contentErrorDetection.label')}
+                </Label>
+                <div className='text-muted-foreground text-sm'>{t('system.retry.contentErrorDetection.description')}</div>
+              </div>
+              <Switch
+                id='content-error-detection-enabled'
+                checked={formData.contentErrorDetection?.enabled || false}
+                onCheckedChange={(checked) => handleContentErrorDetectionChange('enabled', checked)}
+              />
+            </div>
 
-                <p className='text-muted-foreground text-sm'>{t('system.retry.autoDisableChannel.noDeleteCredential')}</p>
-
-                {(formData.autoDisableChannel?.rules?.length ?? 0) === 0 && (
-                  <Button type='button' variant='outline' size='sm' onClick={insertRecommendedAutoDisableRules}>
-                    {t('system.retry.autoDisableChannel.recommendedRules')}
-                  </Button>
-                )}
-
-                <ApiKeyAutoDisableRulesEditor
-                  rules={(formData.autoDisableChannel?.rules ?? []) as ApiKeyAutoDisableRuleFormValue[]}
-                  onChange={handleAutoDisableRulesChange}
-                  allowDelete={false}
+            {formData.contentErrorDetection?.enabled && (
+              <div className='space-y-4'>
+                <p className='text-muted-foreground text-sm'>{t('system.retry.contentErrorDetection.autoDisableHint')}</p>
+                <ContentErrorDetectionEditor
+                  patterns={formData.contentErrorDetection?.patterns || []}
+                  onChange={handleContentErrorPatternsChange}
                 />
               </div>
+            )}
+          </div>
+
+          <Separator />
+
+          {/* Auto Disable Channel */}
+          <div id='auto-disable-channel' className='space-y-4'>
+            <div className='flex items-center justify-between'>
+              <div className='space-y-0.5'>
+                <Label htmlFor='auto-disable-channel-enabled' className='text-base'>
+                  {t('system.retry.autoDisableChannel.label')}
+                </Label>
+                <div className='text-muted-foreground text-sm'>{t('system.retry.autoDisableChannel.description')}</div>
+              </div>
+              <Switch
+                id='auto-disable-channel-enabled'
+                checked={formData.autoDisableChannel?.enabled || false}
+                onCheckedChange={(checked) => handleAutoDisableChannelChange('enabled', checked)}
+              />
             </div>
-          )}
+
+            <p className='text-muted-foreground text-sm'>{t('system.retry.autoDisableChannel.noDeleteCredential')}</p>
+
+            {(formData.autoDisableChannel?.rules?.length ?? 0) === 0 && (
+              <Button type='button' variant='outline' size='sm' onClick={insertRecommendedAutoDisableRules}>
+                {t('system.retry.autoDisableChannel.recommendedRules')}
+              </Button>
+            )}
+
+            <ApiKeyAutoDisableRulesEditor
+              rules={(formData.autoDisableChannel?.rules ?? []) as ApiKeyAutoDisableRuleFormValue[]}
+              onChange={handleAutoDisableRulesChange}
+              allowDelete={false}
+            />
+          </div>
 
           <Separator />
 

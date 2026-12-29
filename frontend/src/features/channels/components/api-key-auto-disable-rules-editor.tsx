@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type ApiKeyAutoDisableRuleFormValue } from '../data/auto-disable';
-import { type APIKeyAutoDisableRule, apiKeyAutoDisableRuleFormSchema } from '../data/schema';
+import { type APIKeyAutoDisableRule, apiKeyAutoDisableRuleFormSchema, isValidAutoDisableStatusCode } from '../data/schema';
 
 const formSchema = z.object({
   rules: z.array(apiKeyAutoDisableRuleFormSchema),
@@ -188,7 +188,7 @@ export function ApiKeyAutoDisableRulesEditor({ rules, onChange, allowDelete = tr
                             const codes = event.target.value
                               .split(/[,\s]+/)
                               .map((value) => Number.parseInt(value, 10))
-                              .filter((value) => Number.isInteger(value) && value >= 100 && value <= 599);
+                              .filter((value) => isValidAutoDisableStatusCode(value));
                             input.onChange(codes);
                           }}
                         />

@@ -20,6 +20,11 @@ import (
 var ErrContentErrorMatch = errors.New("response content matched a configured error pattern")
 
 const (
+	// StatusCodeContentError identifies content matches in internal performance
+	// records, auto-disable rules and notifications. Never send it as an HTTP
+	// response status to clients; WrapContentErrorMatch uses 502.
+	StatusCodeContentError = 600
+
 	// contentErrorPreviewLimit bounds the content excerpt kept for operator logs.
 	contentErrorPreviewLimit = 200
 	// contentErrorPreviewContext keeps some text before the match so operators can
@@ -184,29 +189,75 @@ func (m *ContentErrorMatcher) DetectContentError(resp *llm.Response) *ContentErr
 	return nil
 }
 
-// DetectContentErrorInBody scans assistant text in pass-through responses and
-// aggregated streams in OpenAI, Anthropic and Gemini formats.
+// DetectContentErrorInBody scans only visible assistant text in pass-through
+// responses and aggregated streams, excluding tool calls and reasoning.
 func (m *ContentErrorMatcher) DetectContentErrorInBody(body []byte) *ContentErrorMatchError {
 	if m.empty() || len(body) == 0 {
 		return nil
 	}
 
 	for _, choice := range gjson.GetBytes(body, "choices").Array() {
-		for _, text := range jsonContentTexts(choice.Get("message.content")) {
-			if match := m.MatchContent(text); match != nil {
-				return match
-			}
-		}
-	}
-
-	// Anthropic Messages shape: top-level content as text blocks or a plain string.
-	for _, text := range jsonContentTexts(gjson.GetBytes(body, "content")) {
-		if match := m.MatchContent(text); match != nil {
+		if match := m.detectJSONContentError(choice.Get("message.content")); match != nil {
 			return match
 		}
 	}
 
-	return m.detectGeminiContentError(gjson.GetBytes(body, "candidates"))
+	// Anthropic Messages shape: top-level content as text blocks or a plain string.
+	if match := m.detectJSONContentError(gjson.GetBytes(body, "content")); match != nil {
+		return match
+	}
+
+	if candidates := gjson.GetBytes(body, "candidates"); candidates.IsArray() {
+		return m.detectGeminiContentError(candidates)
+	}
+
+	if output := gjson.GetBytes(body, "output"); output.IsArray() {
+		return m.detectResponsesContentError(output)
+	}
+
+	// Gemini Interactions can include user input and function results alongside replies.
+	for _, step := range gjson.GetBytes(body, "steps").Array() {
+		if step.Get("type").String() != "model_output" {
+			continue
+		}
+		if match := m.detectJSONContentError(step.Get("content")); match != nil {
+			return match
+		}
+	}
+
+	return nil
+}
+
+func (m *ContentErrorMatcher) detectJSONContentError(content gjson.Result) *ContentErrorMatchError {
+	for _, text := range jsonContentTexts(content) {
+		if match := m.MatchContent(text); match != nil {
+			return match
+		}
+	}
+	return nil
+}
+
+// Mirror the Responses transformer: output_text may be a standalone item or
+// a part of a message. Join parts so a pattern can span adjacent text blocks.
+func (m *ContentErrorMatcher) detectResponsesContentError(output gjson.Result) *ContentErrorMatchError {
+	var text strings.Builder
+	for _, item := range output.Array() {
+		switch item.Get("type").String() {
+		case "output_text":
+			text.WriteString(item.Get("text").String())
+		case "message":
+			if role := item.Get("role").String(); role != "" && role != "assistant" {
+				continue
+			}
+			for _, part := range item.Get("content").Array() {
+				if part.Get("type").String() == "output_text" {
+					text.WriteString(part.Get("text").String())
+				}
+			}
+		}
+	}
+
+	return m.MatchContent(text.String())
 }
 
 // Mirror Gemini stream aggregation: join visible text within each candidate.
@@ -242,7 +293,7 @@ func WrapContentErrorMatch(match *ContentErrorMatchError) error {
 		Cause:      match,
 		Detail: llm.ErrorDetail{
 			Message: fmt.Sprintf(
-				"Upstream returned a 200 response containing error content (matched pattern: %q)",
+				"Upstream returned a 200 response containing error content (matched pattern: %s)",
 				match.Pattern,
 			),
 			Type: "upstream_error",
