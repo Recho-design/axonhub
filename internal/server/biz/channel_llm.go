@@ -28,6 +28,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/cerebras"
 	"github.com/looplj/axonhub/llm/transformer/cline"
 	"github.com/looplj/axonhub/llm/transformer/cloudflare"
+	"github.com/looplj/axonhub/llm/transformer/commandcode"
 	"github.com/looplj/axonhub/llm/transformer/deepseek"
 	"github.com/looplj/axonhub/llm/transformer/doubao"
 	"github.com/looplj/axonhub/llm/transformer/fireworks"
@@ -279,6 +280,9 @@ func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverr
 		}
 		if c.Type == channel.TypeOpencodeGo || c.Type == channel.TypeOpencodeGoAnthropic {
 			out = opencode.WithSessionHeader(out)
+		}
+		if isCommandCodeChannelType(c.Type) {
+			out = commandcode.WithSessionHeader(out)
 		}
 		outbounds[ep.APIFormat] = out
 		if rawFormat := rawUserEndpoints[i].APIFormat; rawFormat != "" && rawFormat != ep.APIFormat {
@@ -1245,7 +1249,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
 		}
 
-		ch.Outbound = transformer
+		ch.Outbound = commandcode.WithSessionHeader(transformer)
 
 		return ch, nil
 	case channel.TypeClaudecode:
@@ -1599,7 +1603,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 			return nil, fmt.Errorf("failed to create outbound transformer: %w", err)
 		}
 
-		ch.Outbound = transformer
+		ch.Outbound = commandcode.WithSessionHeader(transformer)
 
 		return ch, nil
 	case channel.TypeCodex, channel.TypeFenno:
