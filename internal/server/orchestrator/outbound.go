@@ -551,10 +551,11 @@ func (ts *OutboundPersistentStream) persistAggregatedResponse(ctx context.Contex
 		}
 	}
 
+	status := ts.executionStatus()
 	err := ts.RequestService.UpdateRequestExecutionFinalized(
 		ctx,
 		ts.requestExec,
-		ts.executionStatus(),
+		status,
 		ts.terminalError,
 		meta.ID,
 		responseBody,
