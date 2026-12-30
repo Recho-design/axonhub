@@ -39,6 +39,8 @@ type PersistenceState struct {
 	// ContentErrorMessage carries the matched pattern for persisted records. It
 	// never contains the response content.
 	ContentErrorMessage string
+	// ContentErrorResponseBody lets inbound stream finalization persist a matched response.
+	ContentErrorResponseBody []byte
 
 	// Request state
 	ModelMapper *ModelMapper

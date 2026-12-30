@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -9,9 +10,12 @@ import (
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
+	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/metrics"
 	"github.com/looplj/axonhub/internal/pkg/xcontext"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/internal/server/events"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -441,12 +445,7 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 
 		// Update the main request status based on error
 		if request := outbound.GetRequest(); request != nil {
-			if updateErr := processor.RequestService.UpdateRequestStatusFromError(
-				persistCtx,
-				request,
-				err,
-				finalRequestResponseHeaders(persistCtx, state),
-			); updateErr != nil {
+			if updateErr := persistFailedRequest(persistCtx, processor.RequestService, outbound, request, err, state); updateErr != nil {
 				log.Warn(persistCtx, "Failed to update request status from error", log.Cause(updateErr))
 			}
 		}
@@ -499,6 +498,51 @@ func (processor *ChatCompletionOrchestrator) Process(ctx context.Context, reques
 		ChatCompletionStream:          nil,
 		CodexResponseHeadersSupported: outbound.SupportsCodexResponseHeaders(),
 	}, nil
+}
+
+func persistFailedRequest(
+	ctx context.Context,
+	service *biz.RequestService,
+	outbound *PersistentOutboundTransformer,
+	req *ent.Request,
+	err error,
+	state *PersistenceState,
+) error {
+	matchErr, matched := xerrors.As[*pipeline.ContentErrorMatchError](err)
+	var body []byte
+	if matched {
+		if outbound.passThroughResponseEnabled(ctx) {
+			if ptBody, ptErr := outbound.passThroughResponseBody(); ptErr == nil {
+				body = ptBody
+			}
+		}
+		if len(body) == 0 {
+			body = matchErr.ResponseBody()
+		}
+		if len(body) == 0 && state.RawProviderResponse != nil {
+			body = state.RawProviderResponse.Body
+		}
+	}
+
+	headers := finalRequestResponseHeaders(ctx, state)
+	if !matched || len(body) == 0 || !json.Valid(body) {
+		return service.UpdateRequestStatusFromError(ctx, req, err, headers)
+	}
+
+	externalID := gjson.GetBytes(body, "id").String()
+	var metrics *biz.LatencyMetrics
+	if state.Perf != nil && state.Perf.AttemptSeq == state.AttemptSeq && !state.Perf.StartTime.IsZero() {
+		firstTokenLatency, requestLatency, _ := state.Perf.Calculate()
+		if state.Perf.EndTime.IsZero() {
+			requestLatency = biz.ClampLatency(time.Since(state.Perf.StartTime).Milliseconds())
+		}
+		metrics = &biz.LatencyMetrics{LatencyMs: &requestLatency}
+		if state.Perf.Stream && state.Perf.FirstTokenTime != nil {
+			metrics.FirstTokenLatencyMs = &firstTokenLatency
+		}
+	}
+
+	return service.UpdateRequestFinalized(ctx, req, request.StatusFailed, externalID, body, metrics, headers)
 }
 
 func maybeEvaluateChannelAPIKeyRulesOnFailure(

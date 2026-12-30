@@ -50,7 +50,8 @@ type ContentErrorMatchError struct {
 	Regex bool
 
 	// preview keeps a bounded excerpt of the matched content for operator logs.
-	preview string
+	preview      string
+	responseBody []byte
 }
 
 // Error implements error. The matched response content is deliberately excluded
@@ -75,6 +76,15 @@ func (e *ContentErrorMatchError) ContentPreview() string {
 	}
 
 	return e.preview
+}
+
+// ResponseBody returns a copy of the client-format response captured at the match.
+func (e *ContentErrorMatchError) ResponseBody() []byte {
+	if e == nil {
+		return nil
+	}
+
+	return append([]byte(nil), e.responseBody...)
 }
 
 // ContentErrorMatcher matches assistant content against configured patterns.
@@ -308,6 +318,15 @@ func WrapContentErrorMatch(match *ContentErrorMatchError) error {
 			Type: "upstream_error",
 		},
 	})
+}
+
+// WrapContentErrorMatchWithBody captures response bytes without exposing them in the error.
+func WrapContentErrorMatchWithBody(match *ContentErrorMatchError, responseBody []byte) error {
+	if match != nil && len(responseBody) > 0 {
+		match.responseBody = append([]byte(nil), responseBody...)
+	}
+
+	return WrapContentErrorMatch(match)
 }
 
 // messageTexts returns the assistant text of an llm message: the plain content

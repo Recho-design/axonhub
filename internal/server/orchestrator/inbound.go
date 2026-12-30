@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
+	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/shared"
@@ -311,7 +313,14 @@ func (ts *InboundPersistentStream) Close() error {
 
 	// An auto-aggregated reply can be rejected before delivery. Finalize only
 	// this attempt: closing the request lifecycle would cancel any retry.
-	if ts.perf != nil && !ts.perf.Stream && ts.contentErrorDetected() {
+	if ts.perf != nil && !ts.perf.Stream &&
+		(ts.perf.ResponseStatusCode == pipeline.StatusCodeContentError || ts.contentErrorDetected()) {
+		if ts.state != nil {
+			ts.state.ContentErrorMatched = true
+			if ts.state.ContentErrorMessage == "" {
+				ts.state.ContentErrorMessage = ts.perf.ErrorMessage
+			}
+		}
 		if ts.lifecycle != nil {
 			ts.lifecycle.closeAttempt()
 		}
@@ -343,7 +352,12 @@ func (ts *InboundPersistentStream) Close() error {
 		if ts.terminalState == streamTerminalNone {
 			return
 		}
-		publishRequestFailed(context.WithoutCancel(ctx), ts.state, ts.outcome.deliveryDecision().cause)
+		cause := ts.outcome.deliveryDecision().cause
+		if ts.contentErrorDetected() && ts.state.ContentErrorMessage != "" &&
+			(cause == nil || errors.Is(cause, context.Canceled)) {
+			cause = errors.New(ts.state.ContentErrorMessage)
+		}
+		publishRequestFailed(context.WithoutCancel(ctx), ts.state, cause)
 	}()
 
 	log.Debug(ctx, "Closing persistent stream", log.Int("chunk_count", len(ts.responseChunks)), log.Bool("request_completed", ts.state.StreamCompleted))
@@ -405,18 +419,39 @@ func (ts *InboundPersistentStream) Close() error {
 	if ts.terminalState == streamTerminalNone {
 		ts.terminalState = decision.state
 	}
+	if decision.state != streamTerminalCompleted && ts.contentErrorDetected() {
+		persistCtx := context.WithoutCancel(ctx)
+		ts.terminalState = streamTerminalFailed
+		if len(responseBody) == 0 && len(ts.responseChunks) > 0 {
+			aggregatedBody, aggregatedMeta, aggregateErr := ts.transformer.AggregateStreamChunks(persistCtx, ts.responseChunks)
+			if aggregateErr == nil {
+				responseBody, meta = aggregatedBody, aggregatedMeta
+			}
+		}
+		if len(responseBody) == 0 || !json.Valid(responseBody) {
+			responseBody = ts.state.ContentErrorResponseBody
+			meta = llm.ResponseMeta{}
+		}
+		if len(responseBody) > 0 && json.Valid(responseBody) {
+			ts._persistResponse(persistCtx, responseBody, meta)
+		} else if ts.request != nil {
+			failureErr := error(pipeline.ErrContentErrorMatch)
+			if ts.state.ContentErrorMessage != "" {
+				failureErr = errors.New(ts.state.ContentErrorMessage)
+			}
+			if updateErr := ts.requestService.UpdateRequestStatusFromError(
+				persistCtx, ts.request, failureErr,
+				finalRequestResponseHeaders(persistCtx, ts.state), ts.responseChunks...,
+			); updateErr != nil {
+				log.Warn(persistCtx, "Failed to update request status for content error", log.Cause(updateErr))
+			}
+		}
+		return ts.stream.Close()
+	}
 
 	if decision.state != streamTerminalCompleted && (streamErr != nil || ctxErr != nil) {
 		persistCtx := context.WithoutCancel(ctx)
-
-		// Error content streamed to the client is a channel fault, not a client
-		// cancellation, so it must not be recorded as canceled even though the
-		// client may have interrupted the stream.
-		if ts.contentErrorDetected() && ts.request != nil {
-			if err := ts.requestService.UpdateRequestStatus(persistCtx, ts.request.ID, request.StatusFailed); err != nil {
-				log.Warn(persistCtx, "Failed to update request status for content error", log.Cause(err))
-			}
-		} else if ts.request != nil {
+		if ts.request != nil {
 			if err := ts.requestService.UpdateRequestStatusFromError(persistCtx, ts.request, decision.cause, finalRequestResponseHeaders(persistCtx, ts.state), ts.responseChunks...); err != nil {
 				log.Warn(persistCtx, "Failed to update request status from error", log.Cause(err))
 			}

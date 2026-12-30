@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -93,7 +94,7 @@ func contentErrorDetectionMiddleware(
 			log.String("content_preview", match.ContentPreview()),
 		)
 
-		return nil, pipeline.WrapContentErrorMatch(match)
+		return nil, pipeline.WrapContentErrorMatchWithBody(match, response.Body)
 	})
 }
 
@@ -121,7 +122,12 @@ func (ts *OutboundPersistentStream) contentErrorDetected() bool {
 // attempt must not restart after the client saw the content. Automatic channel
 // disabling is intentionally left to the normal failure policy of the request.
 func (ts *OutboundPersistentStream) detectStreamContentError(ctx context.Context, body []byte) {
-	if ts.contentErrorMatcher == nil || ts.state == nil || len(body) == 0 || ts.contentErrorDetected() {
+	if ts.contentErrorDetected() {
+		// Auto-aggregation rejects the body before stream finalization reaches it.
+		ts.terminalError = ts.state.ContentErrorMessage
+		return
+	}
+	if ts.contentErrorMatcher == nil || ts.state == nil || len(body) == 0 {
 		return
 	}
 
@@ -141,6 +147,9 @@ func (ts *OutboundPersistentStream) detectStreamContentError(ctx context.Context
 	log.Warn(ctx, "stream response content matched an error pattern", fields...)
 
 	message := streamContentErrorMessage(match)
+	if json.Valid(body) {
+		ts.state.ContentErrorResponseBody = append([]byte(nil), body...)
+	}
 	ts.terminalError = message
 	ts.state.ContentErrorMatched = true
 	ts.state.ContentErrorMessage = message

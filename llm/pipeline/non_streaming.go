@@ -70,7 +70,12 @@ func (p *pipeline) notStream(
 			slog.String("content_preview", match.ContentPreview()),
 		)
 
-		err := WrapContentErrorMatch(match)
+		finalResp, transformErr := p.Inbound.TransformResponse(ctx, withTransformerMetadata(request.TransformerMetadata, llmResp))
+		body := httpResp.Body
+		if transformErr == nil && finalResp != nil && len(finalResp.Body) > 0 {
+			body = finalResp.Body
+		}
+		err := WrapContentErrorMatchWithBody(match, body)
 		p.applyRawErrorResponseMiddlewares(ctx, err)
 
 		return nil, err
@@ -169,7 +174,7 @@ func (p *pipeline) aggregateStreamBody(ctx context.Context, chunks []*httpclient
 			slog.String("pattern", match.Pattern),
 			slog.Bool("regex", match.Regex),
 		)
-		return nil, WrapContentErrorMatch(match)
+		return nil, WrapContentErrorMatchWithBody(match, body)
 	}
 
 	return body, nil

@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -312,7 +313,7 @@ func (ts *OutboundPersistentStream) finalizeClose() error {
 		persistCtx, cancel := xcontext.DetachWithTimeout(ctx, 10*time.Second)
 		defer cancel()
 
-		ts.persistExecutionFailure(persistCtx, decision.cause)
+		ts.persistExecutionFailure(persistCtx, decision.cause, responseBody, meta.ID)
 
 		return ts.finishFinalization()
 	}
@@ -324,7 +325,7 @@ func (ts *OutboundPersistentStream) finalizeClose() error {
 
 		// Upstream dropped mid-stream (clean EOF, no terminal). Persist what we
 		// buffered so operators can inspect the truncated generation.
-		ts.persistExecutionFailure(persistCtx, decision.cause)
+		ts.persistExecutionFailure(persistCtx, decision.cause, responseBody, meta.ID)
 
 		return ts.finishFinalization()
 	}
@@ -487,7 +488,7 @@ func (ts *OutboundPersistentStream) failureLatencyMetrics() *biz.LatencyMetrics 
 
 // persistExecutionFailure marks the execution failed (or canceled) with a classified
 // error and the latency metrics captured before the failure.
-func (ts *OutboundPersistentStream) persistExecutionFailure(ctx context.Context, rawErr error) {
+func (ts *OutboundPersistentStream) persistExecutionFailure(ctx context.Context, rawErr error, responseBody []byte, externalID string) {
 	if ts.requestExec == nil {
 		return
 	}
@@ -495,17 +496,18 @@ func (ts *OutboundPersistentStream) persistExecutionFailure(ctx context.Context,
 	// Error content streamed before the client interrupted the response is a
 	// channel fault, not a client cancellation.
 	if ts.contentErrorDetected() {
-		err := ts.RequestService.UpdateRequestExecutionStatusWithMetrics(
-			ctx,
-			ts.requestExec,
-			requestexecution.StatusFailed,
-			ts.terminalError,
-			nil,
-			ts.failureLatencyMetrics(),
-			ts.upstreamModelID,
-			ts.responseHeaders(),
-			ts.responseChunks...,
-		)
+		var err error
+		if len(responseBody) > 0 && json.Valid(responseBody) {
+			err = ts.RequestService.UpdateRequestExecutionFinalized(
+				ctx, ts.requestExec, requestexecution.StatusFailed, ts.terminalError, externalID,
+				responseBody, ts.failureLatencyMetrics(), ts.upstreamModelID, ts.responseHeaders(), ts.responseChunks...,
+			)
+		} else {
+			err = ts.RequestService.UpdateRequestExecutionStatusWithMetrics(
+				ctx, ts.requestExec, requestexecution.StatusFailed, ts.terminalError, nil,
+				ts.failureLatencyMetrics(), ts.upstreamModelID, ts.responseHeaders(), ts.responseChunks...,
+			)
+		}
 		if err != nil {
 			log.Warn(ctx, "Failed to update request execution status for content error", log.Cause(err))
 		}
@@ -770,6 +772,7 @@ func (p *PersistentOutboundTransformer) TransformRequest(ctx context.Context, ll
 	p.state.RawProviderResponse = nil
 	p.state.ContentErrorMatched = false
 	p.state.ContentErrorMessage = ""
+	p.state.ContentErrorResponseBody = nil
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone
 	p.state.CleanEOFCompletionEvidence = false
@@ -1102,6 +1105,9 @@ func (p *PersistentOutboundTransformer) NextChannel(ctx context.Context) error {
 
 	candidate := p.state.ChannelModelsCandidates[p.state.CurrentCandidateIndex]
 	p.state.CurrentCandidate = candidate
+	p.state.ContentErrorMatched = false
+	p.state.ContentErrorMessage = ""
+	p.state.ContentErrorResponseBody = nil
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone
 	p.state.CleanEOFCompletionEvidence = false
@@ -1227,6 +1233,9 @@ func (p *PersistentOutboundTransformer) PrepareForRetry(ctx context.Context) err
 	p.state.RequestExec = nil
 	p.state.PassThroughApplied = false
 	p.state.SkipRequestBodyPassThrough = false
+	p.state.ContentErrorMatched = false
+	p.state.ContentErrorMessage = ""
+	p.state.ContentErrorResponseBody = nil
 	p.state.CleanEOFCompletionEvidence = false
 	p.state.StreamCompleted = false
 	p.state.OutboundStreamTerminal = streamTerminalNone

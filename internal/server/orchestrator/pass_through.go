@@ -594,6 +594,31 @@ func (p *PersistentOutboundTransformer) passThroughResponseEnabled(ctx context.C
 	return p.allowPassThroughResponse(ctx) && p.state.RawProviderResponse != nil
 }
 
+// passThroughResponseBody builds the exact body delivered by response pass-through.
+func (p *PersistentOutboundTransformer) passThroughResponseBody() ([]byte, error) {
+	if p.state == nil || p.state.RawProviderResponse == nil {
+		return nil, nil
+	}
+
+	rawResp := p.state.RawProviderResponse
+	if p.isPassThroughEnabled() || responsesIdentityPreservationEnabled(p) {
+		if responsesIdentityPreservationEnabled(p) {
+			return preserveResponsesModel(rawResp.Body, responsesClientModel(p)), nil
+		}
+
+		return rawResp.Body, nil
+	}
+
+	source := p.state.LlmRequest.APIFormat
+	target := llm.APIFormat(p.state.RawProviderRequest.APIFormat)
+	body, err := responsestransformer.AdaptResponseBody(rawResp.Body, target, source)
+	if err != nil {
+		return nil, err
+	}
+
+	return preserveResponsesModel(body, responsesClientModel(p)), nil
+}
+
 // applyPassThroughResponse replaces the transformed response with the raw provider response
 // when PassThroughBody is enabled and the inbound/outbound API formats match, unless the
 // outbound transformer vetoes it via transformer.PassThroughResponsePolicy.
@@ -610,25 +635,15 @@ func applyPassThroughResponse(outbound *PersistentOutboundTransformer) pipeline.
 			log.String("api_format", outbound.state.RawProviderRequest.APIFormat),
 		)
 
-		if outbound.isPassThroughEnabled() || responsesIdentityPreservationEnabled(outbound) {
-			cloned := *rawResp
-			if responsesIdentityPreservationEnabled(outbound) {
-				cloned.Body = preserveResponsesModel(rawResp.Body, responsesClientModel(outbound))
-			}
-
-			return &cloned, nil
-		}
-
-		source := outbound.state.LlmRequest.APIFormat
-		target := llm.APIFormat(outbound.state.RawProviderRequest.APIFormat)
-		body, err := responsestransformer.AdaptResponseBody(rawResp.Body, target, source)
+		body, err := outbound.passThroughResponseBody()
 		if err != nil {
 			return nil, err
 		}
-		body = preserveResponsesModel(body, responsesClientModel(outbound))
 		cloned := *rawResp
 		cloned.Body = body
-		cloned.Request = response.Request
+		if !outbound.isPassThroughEnabled() && !responsesIdentityPreservationEnabled(outbound) {
+			cloned.Request = response.Request
+		}
 
 		return &cloned, nil
 	})
