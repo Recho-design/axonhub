@@ -508,19 +508,37 @@ func (svc *ModelService) BulkCreateModels(ctx context.Context, inputs []*ent.Cre
 	return models, nil
 }
 
+// LookupCatalogModel looks up model metadata from the cached filtered catalog.
+func (svc *ModelService) LookupCatalogModel(ctx context.Context, developer, modelID string) (*CatalogModelMatch, error) {
+	if svc.catalog == nil {
+		return nil, nil
+	}
+	return svc.catalog.LookupModel(ctx, developer, modelID)
+}
+
 // UpdateModel updates an existing model with the provided input.
 func (svc *ModelService) UpdateModel(ctx context.Context, id int, input *ent.UpdateModelInput) (*ent.Model, error) {
 	return svc.UpdateModelWithPriceEdits(ctx, id, input, nil, nil)
 }
 
+// UpdateModelWithCatalogCard updates a model and replaces its model card with a catalog card
+// without inheriting catalog price bindings or aliases from the previous card.
+func (svc *ModelService) UpdateModelWithCatalogCard(ctx context.Context, id int, input *ent.UpdateModelInput) (*ent.Model, error) {
+	return svc.updateModelInTx(ctx, id, input, nil, nil, true)
+}
+
 func (svc *ModelService) UpdateModelWithPriceEdits(ctx context.Context, id int, input *ent.UpdateModelInput, edited []ManualPriceEdit, expected *string) (*ent.Model, error) {
+	return svc.updateModelInTx(ctx, id, input, edited, expected, false)
+}
+
+func (svc *ModelService) updateModelInTx(ctx context.Context, id int, input *ent.UpdateModelInput, edited []ManualPriceEdit, expected *string, replaceCatalogCard bool) (*ent.Model, error) {
 	var updated *ent.Model
 	outerTx := ent.TxFromContext(ctx)
 	var unwrap bool
 	err := svc.RunInTransaction(ctx, func(ctx context.Context) error {
 		unwrap = outerTx == nil && ent.TxFromContext(ctx) != nil
 		var err error
-		updated, err = svc.updateModel(ctx, id, input, edited, expected)
+		updated, err = svc.updateModel(ctx, id, input, edited, expected, replaceCatalogCard)
 		return err
 	})
 	if err != nil {
@@ -539,7 +557,7 @@ func lockedModel(ctx context.Context, db *ent.Client, query *ent.ModelQuery) (*e
 	return query.Only(ctx)
 }
 
-func (svc *ModelService) updateModel(ctx context.Context, id int, input *ent.UpdateModelInput, edited []ManualPriceEdit, expected *string) (*ent.Model, error) {
+func (svc *ModelService) updateModel(ctx context.Context, id int, input *ent.UpdateModelInput, edited []ManualPriceEdit, expected *string, replaceCatalogCard bool) (*ent.Model, error) {
 	// Validate regex patterns in settings if provided
 	if input.Settings != nil {
 		if err := svc.validateModelSettings(input.Settings); err != nil {
@@ -580,7 +598,10 @@ func (svc *ModelService) updateModel(ctx context.Context, id int, input *ent.Upd
 			}
 		}
 		if input.ModelCard != nil {
-			preserveCatalogPrices(original.ModelCard, input.ModelCard)
+			modelIDChanged := input.ModelID != nil && *input.ModelID != original.ModelID
+			if !modelIDChanged && !replaceCatalogCard {
+				preserveCatalogPrices(original.ModelCard, input.ModelCard)
+			}
 			if err := applyManualPriceEdits(input.ModelCard, edited); err != nil {
 				return nil, err
 			}

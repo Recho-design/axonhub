@@ -13,20 +13,21 @@ import { useModels } from '../context/models-context';
 import { DEVELOPER_IDS, DEVELOPER_ICONS } from '../data/constants';
 import { useBulkCreateModels } from '../data/models';
 import { useDevelopersData } from '../data/providers';
+import { buildModelCardFromCatalog, findCatalogModel } from '../data/model-card';
 import { isSuggestedModel, withMiniMaxFlash } from '../data/model-suggestions';
-import { type Provider, type ProviderModel, resolveVision } from '../data/providers.schema';
-import { deriveReasoningEfforts } from '../data/reasoning-efforts';
-import { CreateModelInput, ModelCard, ModelType, modelTypeSchema } from '../data/schema';
+import { type Provider, type ProviderModel } from '../data/providers.schema';
+import { CreateModelInput, ModelType, modelTypeSchema } from '../data/schema';
 
 interface ModelRow {
   id: string;
   modelId: string;
   developer: string;
+  developerSearch: string;
   type: ModelType;
   name: string;
   icon: string;
   group: string;
-  modelCard: ModelCard | null;
+  modelCard: CreateModelInput['modelCard'] | null;
 }
 
 interface ValidationErrors {
@@ -46,6 +47,30 @@ function generateId(): string {
 
 function isDeveloper(provider: string) {
   return DEVELOPER_IDS.includes(provider);
+}
+
+function resolveDeveloperId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const exact = DEVELOPER_IDS.find((id) => id === trimmed);
+  if (exact) return exact;
+  const lower = trimmed.toLowerCase();
+  const matches = DEVELOPER_IDS.filter((id) => id.toLowerCase() === lower);
+  return matches.length === 1 ? matches[0] : trimmed;
+}
+
+function applyCatalogModelToRow(row: ModelRow, modelId: string, selectedModel: ProviderModel, developerId: string): ModelRow {
+  const normalizedType = selectedModel.type?.replace(/-/g, '_');
+  const modelType =
+    normalizedType && modelTypeSchema.safeParse(normalizedType).success ? (normalizedType as ModelType) : ('chat' as ModelType);
+  return {
+    ...row,
+    modelId,
+    type: modelType,
+    name: selectedModel.display_name || selectedModel.name || '',
+    group: selectedModel.family || developerId,
+    modelCard: buildModelCardFromCatalog(selectedModel),
+  };
 }
 
 export function ModelsBatchCreateDialog() {
@@ -98,6 +123,7 @@ export function ModelsBatchCreateDialog() {
           id: generateId(),
           modelId: '',
           developer: '',
+          developerSearch: '',
           type: 'chat',
           name: '',
           icon: '',
@@ -119,6 +145,7 @@ export function ModelsBatchCreateDialog() {
         id: generateId(),
         modelId: '',
         developer: '',
+        developerSearch: '',
         type: 'chat',
         name: '',
         icon: '',
@@ -132,79 +159,65 @@ export function ModelsBatchCreateDialog() {
     setRows((prev) => prev.filter((row) => row.id !== id));
   }, []);
 
-  const handleModelIdChange = useCallback(
-    (id: string, modelId: string) => {
+  const handleModelIdSearchChange = useCallback(
+    (id: string, value: string) => {
       setRows((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row;
-
-          if (!row.developer) {
-            return { ...row, modelId, type: 'chat' as ModelType, name: '', group: '', modelCard: null };
-          }
-
-          const provider = providers.find((p) => p.id === row.developer);
-          if (!provider) {
-            return { ...row, modelId, type: 'chat' as ModelType, name: '', group: '', modelCard: null };
-          }
-
-          const selectedModel = provider.models.find((m: ProviderModel) => m.id === modelId);
+          const developerId = resolveDeveloperId(row.developer);
+          const provider = providers.find((p) => p.id === developerId);
+          const selectedModel = provider ? findCatalogModel(provider.models, value) : undefined;
           if (selectedModel) {
-            const modelCard: ModelCard = {
-              reasoning: {
-                supported: selectedModel.reasoning?.supported || false,
-                default: selectedModel.reasoning?.default || false,
-              },
-              reasoningEfforts: deriveReasoningEfforts(selectedModel.reasoning_options),
-              toolCall: selectedModel.tool_call || false,
-              temperature: selectedModel.temperature || false,
-              modalities: {
-                input: selectedModel.modalities?.input || [],
-                output: selectedModel.modalities?.output || [],
-              },
-              vision: resolveVision(selectedModel),
-              cost: {
-                input: selectedModel.cost?.input || 0,
-                output: selectedModel.cost?.output || 0,
-                cacheRead: selectedModel.cost?.cache_read,
-                cacheWrite: selectedModel.cost?.cache_write,
-              },
-              limit: {
-                context: selectedModel.limit?.context || 0,
-                output: selectedModel.limit?.output || 0,
-              },
-              knowledge: selectedModel.knowledge,
-              releaseDate: selectedModel.release_date,
-              lastUpdated: selectedModel.last_updated,
-            };
-            const normalizedType = selectedModel.type?.replace(/-/g, '_');
-            const modelType = normalizedType && modelTypeSchema.safeParse(normalizedType).success
-              ? (normalizedType as ModelType)
-              : 'chat' as ModelType;
-            return {
-              ...row,
-              modelId,
-              type: modelType,
-              name: selectedModel.display_name || selectedModel.name || '',
-              group: selectedModel.family || row.developer,
-              modelCard,
-            };
+            if (row.modelId === selectedModel.id && row.modelCard) {
+              return { ...row, modelId: value };
+            }
+            return applyCatalogModelToRow(row, value, selectedModel, developerId);
           }
-
-          return { ...row, modelId, type: 'chat' as ModelType, name: '', group: row.developer, modelCard: null };
+          return { ...row, modelId: value };
         })
       );
     },
     [providers]
   );
 
-  const handleDeveloperChange = useCallback((id: string, developer: string) => {
+  const handleModelIdChange = useCallback(
+    (id: string, modelId: string) => {
+      setRows((prev) =>
+        prev.map((row) => {
+          if (row.id !== id) return row;
+          const developerId = resolveDeveloperId(row.developer);
+          const provider = providers.find((p) => p.id === developerId);
+          const selectedModel = provider ? findCatalogModel(provider.models, modelId) : undefined;
+          if (selectedModel) {
+            if (row.modelId === selectedModel.id && row.modelCard) {
+              return row;
+            }
+            return applyCatalogModelToRow(row, selectedModel.id, selectedModel, developerId);
+          }
+          return { ...row, modelId, group: row.group || developerId };
+        })
+      );
+    },
+    [providers]
+  );
+
+  const handleDeveloperSearchChange = useCallback((id: string, value: string) => {
+    setRows((prev) => prev.map((row) => (row.id === id ? { ...row, developerSearch: value } : row)));
+  }, []);
+
+  const handleDeveloperChange = useCallback((id: string, rawDeveloper: string) => {
+    const developer = resolveDeveloperId(rawDeveloper);
     setRows((prev) =>
       prev.map((row) => {
         if (row.id !== id) return row;
+        if (row.developer === developer) {
+          return row.developerSearch === developer ? row : { ...row, developerSearch: developer };
+        }
         const icon = DEVELOPER_ICONS[developer] || developer;
         return {
           ...row,
           developer,
+          developerSearch: developer,
           icon,
           modelId: '',
           type: 'chat' as ModelType,
@@ -318,7 +331,7 @@ export function ModelsBatchCreateDialog() {
 
   const getModelIdOptions = useCallback(
     (developer: string) => {
-      const provider = providers.find((p) => p.id === developer);
+      const provider = providers.find((p) => p.id === resolveDeveloperId(developer));
       if (!provider) return [];
       return provider.models
         .filter((model) => isSuggestedModel(model.id))
@@ -366,8 +379,11 @@ export function ModelsBatchCreateDialog() {
                         clearValidationError(row.id, 'developer');
                         clearValidationError(row.id, 'icon');
                       }}
-                      searchValue={row.developer}
-                      onSearchValueChange={(value) => handleDeveloperChange(row.id, value)}
+                      searchValue={row.developerSearch}
+                      onSearchValueChange={(value) => {
+                        handleDeveloperSearchChange(row.id, value);
+                        clearValidationError(row.id, 'developer');
+                      }}
                       items={developerOptions}
                       placeholder={t('models.fields.developer')}
                       emptyMessage={t('models.fields.noModels')}
@@ -387,7 +403,10 @@ export function ModelsBatchCreateDialog() {
                         clearValidationError(row.id, 'icon');
                       }}
                       searchValue={row.modelId}
-                      onSearchValueChange={(value) => handleModelIdChange(row.id, value)}
+                      onSearchValueChange={(value) => {
+                        handleModelIdSearchChange(row.id, value);
+                        clearValidationError(row.id, 'modelId');
+                      }}
                       items={row.developer ? getModelIdOptions(row.developer) : []}
                       placeholder={t('models.fields.modelId')}
                       emptyMessage={t('models.fields.noModels')}

@@ -390,34 +390,36 @@ func applyCatalogPrices(card *objects.ModelCard, offers map[catalogOfferKey]*Cat
 	return nil
 }
 
-func newImportCard(o *CatalogImportOffer) (*objects.ModelCard, error) {
+type catalogModelMetadata struct {
+	Reasoning        objects.ModelCardReasoning  `json:"reasoning"`
+	Modalities       objects.ModelCardModalities `json:"modalities"`
+	Limit            objects.ModelCardLimit      `json:"limit"`
+	Vision           *bool                       `json:"vision"`
+	Temperature      bool                        `json:"temperature"`
+	Knowledge        string                      `json:"knowledge"`
+	ToolCall         bool                        `json:"tool_call"`
+	ReleaseDate      string                      `json:"release_date"`
+	LastUpdated      string                      `json:"last_updated"`
+	ReasoningOptions []struct {
+		Type   string   `json:"type"`
+		Values []string `json:"values"`
+	} `json:"reasoning_options"`
+}
+
+func buildCatalogModelCard(entry map[string]any) (*objects.ModelCard, error) {
 	card := &objects.ModelCard{CatalogPrices: map[string]objects.CatalogPrice{}}
 	for _, field := range catalogPriceFields {
 		card.CatalogPrices[field] = objects.CatalogPrice{Missing: true}
 	}
-	if o == nil {
+	if entry == nil {
 		return card, nil
 	}
 	// Catalog keys shared with the global card include modalities, limit and reasoning.
-	var metadata struct {
-		Reasoning        objects.ModelCardReasoning  `json:"reasoning"`
-		Modalities       objects.ModelCardModalities `json:"modalities"`
-		Limit            objects.ModelCardLimit      `json:"limit"`
-		Vision           *bool                       `json:"vision"`
-		Temperature      bool                        `json:"temperature"`
-		Knowledge        string                      `json:"knowledge"`
-		ToolCall         bool                        `json:"tool_call"`
-		ReleaseDate      string                      `json:"release_date"`
-		LastUpdated      string                      `json:"last_updated"`
-		ReasoningOptions []struct {
-			Type   string   `json:"type"`
-			Values []string `json:"values"`
-		} `json:"reasoning_options"`
-	}
-	raw, err := json.Marshal(o.entry)
+	raw, err := json.Marshal(entry)
 	if err != nil {
 		return nil, fmt.Errorf("encode catalog model metadata: %w", err)
 	}
+	var metadata catalogModelMetadata
 	if err := json.Unmarshal(raw, &metadata); err != nil {
 		return nil, fmt.Errorf("decode catalog model metadata: %w", err)
 	}
@@ -439,6 +441,13 @@ func newImportCard(o *CatalogImportOffer) (*objects.ModelCard, error) {
 		}
 	}
 	return card, nil
+}
+
+func newImportCard(o *CatalogImportOffer) (*objects.ModelCard, error) {
+	if o == nil {
+		return buildCatalogModelCard(nil)
+	}
+	return buildCatalogModelCard(o.entry)
 }
 
 func MissingReferencePrices(card *objects.ModelCard) []string {

@@ -11,12 +11,14 @@ package mcp
 
 import (
 	"context"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/model"
+	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/server/biz"
 )
@@ -45,6 +47,7 @@ type upsertModel struct {
 	LoadBalancerStrategy                *string `json:"load_balancer_strategy,omitempty" jsonschema:"Connection load-balancer strategy"`
 	TraceStickyMode                     *string `json:"trace_sticky_mode,omitempty" jsonschema:"Trace stickiness mode"`
 	DisableDeveloperSettingsInheritance *bool   `json:"disable_developer_settings_inheritance,omitempty" jsonschema:"Disable developer-level association inheritance"`
+	AutoFillFromCatalog                 *bool   `json:"auto_fill_from_catalog,omitempty" jsonschema:"Auto-fill model card (and omitted create metadata) from catalog. Defaults to true on create and when model_id or developer changes on update; pass true to force refresh on update even when model_id is unchanged, or false to disable."`
 }
 type associationsInput struct {
 	ID           int      `json:"id" jsonschema:"Numeric model ID"`
@@ -62,7 +65,7 @@ type deleteModel struct {
 func (h *Handler) modelTools(s *mcp.Server) {
 	add(s, "list_models", "List aggregate model metadata.", h.listModels)
 	add(s, "get_model", "associations are editable local rules in zero-based storage order. effective_associations are read-only, inherited and sorted by priority.", h.getModel)
-	add(s, "upsert_model", "Create a model or update the supplied base fields by ID.", h.upsertModel)
+	add(s, "upsert_model", "Create a model or update the supplied base fields by ID, optionally auto-filling model card and omitted create metadata from the catalog.", h.upsertModel)
 	add(s, "patch_model_associations", "Edit local rules by zero-based associations index. replace_all replaces all local rules.", h.patchModelAssociations)
 	add(s, "delete_model", "Soft-delete a model after exact public model ID confirmation.", h.deleteModel)
 }
@@ -110,10 +113,94 @@ func (h *Handler) getModel(ctx context.Context, in modelLookup) (object, error) 
 	}, nil
 }
 
+type catalogFillMeta struct {
+	matched  bool
+	status   string
+	source   string
+	provider string
+}
+
 func (h *Handler) upsertModel(ctx context.Context, in upsertModel) (object, error) {
+	if in.ID == nil {
+		return h.createModelWithCatalog(ctx, in)
+	}
+	return h.updateModelWithCatalog(ctx, in)
+}
+
+func (h *Handler) lookupCatalog(ctx context.Context, developer, modelID string) (*biz.CatalogModelMatch, catalogFillMeta) {
+	match, err := h.Models.LookupCatalogModel(ctx, developer, modelID)
+	if err != nil {
+		log.Warn(ctx, "MCP catalog lookup failed", log.String("model_id", modelID), log.Cause(err))
+		return nil, catalogFillMeta{status: "error"}
+	}
+	if match == nil {
+		return nil, catalogFillMeta{status: "not_found"}
+	}
+	return match, catalogFillMeta{matched: true, status: "matched", source: match.Source, provider: match.Developer}
+}
+
+func (h *Handler) createModelWithCatalog(ctx context.Context, in upsertModel) (object, error) {
+	modelID := strings.TrimSpace(value(in.ModelID))
+	if modelID == "" {
+		return nil, problem("model_id is required when creating")
+	}
+	var match *biz.CatalogModelMatch
+	meta := catalogFillMeta{status: "skipped"}
+	if in.AutoFillFromCatalog == nil || *in.AutoFillFromCatalog {
+		match, meta = h.lookupCatalog(ctx, value(in.Developer), modelID)
+	}
+	createInput, err := buildCreateModelInput(in, modelID, match)
+	if err != nil {
+		return nil, err
+	}
 	var result object
-	err := h.Models.RunInTransaction(ctx, func(ctx context.Context) error {
-		row, err := h.saveModel(ctx, in)
+	err = h.Models.RunInTransaction(ctx, func(ctx context.Context) error {
+		row, err := h.Models.CreateModel(ctx, createInput)
+		if err != nil {
+			return err
+		}
+		if in.Status != nil && model.Status(*in.Status) != row.Status {
+			row, err = h.Models.UpdateModelStatus(ctx, row.ID, model.Status(*in.Status))
+			if err != nil {
+				return err
+			}
+		}
+		_, connections, err := resolvedModelConnections(ctx, h, row)
+		if err != nil {
+			return err
+		}
+		result = appendCatalogMeta(modelSummary(row, connectionCount(connections)), meta)
+		return nil
+	})
+	return result, err
+}
+
+func (h *Handler) updateModelWithCatalog(ctx context.Context, in upsertModel) (object, error) {
+	existing, err := h.DB.Model.Query().Where(model.IDEQ(*in.ID)).Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	targetDev, targetModelID := resolveModelTarget(in, existing)
+	identityChanged := targetModelID != existing.ModelID || targetDev != existing.Developer
+	var match *biz.CatalogModelMatch
+	meta := catalogFillMeta{status: "skipped"}
+	if (in.AutoFillFromCatalog != nil && *in.AutoFillFromCatalog) || (in.AutoFillFromCatalog == nil && identityChanged) {
+		match, meta = h.lookupCatalog(ctx, targetDev, targetModelID)
+	}
+	var result object
+	err = h.Models.RunInTransaction(ctx, func(ctx context.Context) error {
+		q := ent.FromContext(ctx).Model.Query().Where(model.ID(*in.ID))
+		q.Modify(lockRow)
+		current, err := q.Only(ctx)
+		if err != nil {
+			return err
+		}
+		finalDev, finalModelID := resolveModelTarget(in, current)
+		if match != nil && (finalDev != targetDev || finalModelID != targetModelID) {
+			match = nil
+			meta = catalogFillMeta{status: "skipped"}
+		}
+		row, err := h.applyModelUpdate(ctx, in, current, match)
 		if err != nil {
 			return err
 		}
@@ -121,7 +208,7 @@ func (h *Handler) upsertModel(ctx context.Context, in upsertModel) (object, erro
 		if err != nil {
 			return err
 		}
-		result = modelSummary(row, connectionCount(connections))
+		result = appendCatalogMeta(modelSummary(row, connectionCount(connections)), meta)
 		return nil
 	})
 	return result, err
@@ -320,30 +407,43 @@ func (in upsertModel) mergeSettings(current *objects.ModelSettings) *objects.Mod
 	return settings
 }
 
-func (h *Handler) saveModel(ctx context.Context, in upsertModel) (*ent.Model, error) {
-	if in.ID == nil {
-		if in.ModelID == nil || in.Name == nil {
-			return nil, problem("model_id and name are required when creating")
+func buildCreateModelInput(in upsertModel, modelID string, match *biz.CatalogModelMatch) (ent.CreateModelInput, error) {
+	var fallbackName, fallbackDev, fallbackGroup, fallbackIcon string
+	var modelType *model.Type
+	card := &objects.ModelCard{}
+	if match != nil {
+		fallbackName, fallbackDev, fallbackGroup, fallbackIcon = match.Name, match.Developer, match.Group, match.Icon
+		modelType = match.Type
+		if match.ModelCard != nil {
+			card = match.ModelCard
 		}
-		row, err := h.Models.CreateModel(ctx, ent.CreateModelInput{
-			ModelID: *in.ModelID, Name: *in.Name, Icon: value(in.Icon), Group: value(in.Group),
-			Developer: value(in.Developer), Remark: in.Remark, Type: (*model.Type)(in.Type),
-			ModelCard: &objects.ModelCard{}, Settings: in.mergeSettings(nil),
-		})
-		if err != nil {
-			return nil, err
-		}
-		if in.Status != nil && model.Status(*in.Status) != row.Status {
-			return h.Models.UpdateModelStatus(ctx, row.ID, model.Status(*in.Status))
-		}
-		return row, nil
 	}
-	q := ent.FromContext(ctx).Model.Query().Where(model.ID(*in.ID))
-	q.Modify(lockRow)
-	current, err := q.Only(ctx)
-	if err != nil {
-		return nil, err
+	name := pickString(in.Name, fallbackName)
+	if strings.TrimSpace(name) == "" {
+		return ent.CreateModelInput{}, problem("model_id and name are required when creating")
 	}
+	if in.Type != nil {
+		modelType = (*model.Type)(in.Type)
+	}
+	return ent.CreateModelInput{
+		ModelID: modelID, Name: name, Icon: pickString(in.Icon, fallbackIcon), Group: pickString(in.Group, fallbackGroup),
+		Developer: pickString(in.Developer, fallbackDev), Remark: in.Remark, Type: modelType,
+		ModelCard: card, Settings: in.mergeSettings(nil),
+	}, nil
+}
+
+func resolveModelTarget(in upsertModel, current *ent.Model) (string, string) {
+	dev, modelID := current.Developer, current.ModelID
+	if in.Developer != nil {
+		dev = *in.Developer
+	}
+	if in.ModelID != nil {
+		modelID = *in.ModelID
+	}
+	return dev, modelID
+}
+
+func (h *Handler) applyModelUpdate(ctx context.Context, in upsertModel, current *ent.Model, match *biz.CatalogModelMatch) (*ent.Model, error) {
 	patch := &ent.UpdateModelInput{
 		ModelID: in.ModelID, Name: in.Name, Developer: in.Developer, Icon: in.Icon, Group: in.Group,
 		Remark: in.Remark, Type: (*model.Type)(in.Type), Status: (*model.Status)(in.Status),
@@ -351,7 +451,30 @@ func (h *Handler) saveModel(ctx context.Context, in upsertModel) (*ent.Model, er
 	if in.LoadBalancerStrategy != nil || in.TraceStickyMode != nil || in.DisableDeveloperSettingsInheritance != nil {
 		patch.Settings = in.mergeSettings(current.Settings)
 	}
+	if match != nil {
+		patch.ModelCard = match.ModelCard
+		return h.Models.UpdateModelWithCatalogCard(ctx, current.ID, patch)
+	}
 	return h.Models.UpdateModel(ctx, current.ID, patch)
+}
+
+func appendCatalogMeta(summary object, meta catalogFillMeta) object {
+	summary["catalog_matched"] = meta.matched
+	summary["catalog_status"] = meta.status
+	if meta.source != "" {
+		summary["catalog_source"] = meta.source
+	}
+	if meta.provider != "" {
+		summary["catalog_provider"] = meta.provider
+	}
+	return summary
+}
+
+func pickString(explicit *string, fallback string) string {
+	if v := value(explicit); strings.TrimSpace(v) != "" {
+		return v
+	}
+	return fallback
 }
 
 func value(p *string) string {

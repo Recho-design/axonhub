@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { format } from 'date-fns';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -22,9 +22,10 @@ import { useModels } from '../context/models-context';
 import { DEVELOPER_IDS, DEVELOPER_ICONS } from '../data/constants';
 import { useCreateModel, useUpdateModel } from '../data/models';
 import { useDevelopersData } from '../data/providers';
+import { buildModelCardFromCatalog, findCatalogModel } from '../data/model-card';
 import { isSuggestedModel, withMiniMaxFlash } from '../data/model-suggestions';
-import { type Provider, type ProviderModel, resolveVision } from '../data/providers.schema';
-import { REASONING_EFFORTS, deriveReasoningEfforts } from '../data/reasoning-efforts';
+import { type Provider, type ProviderModel } from '../data/providers.schema';
+import { REASONING_EFFORTS } from '../data/reasoning-efforts';
 import {
   CreateModelInput,
   createModelInputSchema,
@@ -40,6 +41,16 @@ function isDeveloper(provider: string) {
   return DEVELOPER_IDS.includes(provider);
 }
 
+function isModelCardEmpty(modelCard: CreateModelInput['modelCard']): boolean {
+  return Object.values(modelCard ?? {}).every((value) => {
+    if (value == null) return true;
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      return Object.values(value).every((nested) => nested == null);
+    }
+    return false;
+  });
+}
+
 export function ModelsActionDialog() {
   const { t, i18n } = useTranslation();
   const { open, setOpen, currentRow } = useModels();
@@ -50,6 +61,8 @@ export function ModelsActionDialog() {
   const [developerSearchValue, setDeveloperSearchValue] = useState<string>('');
   const [modelIdInput, setModelIdInput] = useState<string>('');
   const [modelIdSearchValue, setModelIdSearchValue] = useState<string>('');
+  const lastAppliedCatalogKeyRef = useRef<string | null>(null);
+  const catalogRefreshedInEditRef = useRef(false);
 
   // 用于解决 Dialog 内 Popover 无法滚动的问题
   const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null);
@@ -155,6 +168,8 @@ export function ModelsActionDialog() {
       setSelectedProvider(currentRow.developer);
       setModelIdInput(currentRow.modelID);
       setModelIdSearchValue(currentRow.modelID);
+      lastAppliedCatalogKeyRef.current = `${currentRow.developer}:${currentRow.modelID}`;
+      catalogRefreshedInEditRef.current = false;
     } else if (!isEdit) {
       form.reset({
         developer: '',
@@ -171,6 +186,8 @@ export function ModelsActionDialog() {
       setDeveloperSearchValue('');
       setModelIdInput('');
       setModelIdSearchValue('');
+      lastAppliedCatalogKeyRef.current = null;
+      catalogRefreshedInEditRef.current = false;
     }
   }, [isEdit, currentRow, form, isOpen]);
 
@@ -180,12 +197,35 @@ export function ModelsActionDialog() {
     }
   }, [currentRow, getDeveloperLabel, isEdit]);
 
+  const resolveProviderId = useCallback(
+    (raw: string): string => {
+      const trimmed = raw.trim();
+      if (!trimmed) return '';
+      const exactId = DEVELOPER_IDS.find((id) => id === trimmed);
+      if (exactId) return exactId;
+      const lower = trimmed.toLowerCase();
+      const ciIdMatches = DEVELOPER_IDS.filter((id) => id.toLowerCase() === lower);
+      if (ciIdMatches.length === 1) return ciIdMatches[0];
+      const exactLabel = developerOptions.find((opt) => opt.label === trimmed);
+      if (exactLabel) return exactLabel.value;
+      const ciLabelMatches = developerOptions.filter((opt) => opt.label.toLowerCase() === lower);
+      if (ciLabelMatches.length === 1) return ciLabelMatches[0].value;
+      return trimmed;
+    },
+    [developerOptions]
+  );
+
   const handleProviderChange = useCallback(
-    (providerId: string) => {
+    (rawProvider: string) => {
+      const providerId = resolveProviderId(rawProvider);
+      const changed = providerId !== selectedProvider;
       setSelectedProvider(providerId);
-      setDeveloperSearchValue(getDeveloperLabel(providerId));
+      setDeveloperSearchValue(providerId ? getDeveloperLabel(providerId) : '');
       form.setValue('developer', providerId);
-      if (!isEdit) {
+      if (changed) {
+        lastAppliedCatalogKeyRef.current = null;
+      }
+      if (!isEdit && changed) {
         const icon = DEVELOPER_ICONS[providerId] || providerId;
         form.setValue('icon', icon);
         setModelIdInput('');
@@ -196,67 +236,61 @@ export function ModelsActionDialog() {
         form.setValue('modelCard', {});
       }
     },
-    [form, getDeveloperLabel, isEdit]
+    [form, getDeveloperLabel, isEdit, resolveProviderId, selectedProvider]
   );
 
-  // 用户直接在输入框键入时实时同步 form 值，避免 blur/submit 竞态导致提交旧值。
-  // 注意不要同步 modelIdInput：它是 AutoComplete 的“已提交选中值”，若跟随搜索词变化，
-  // 手输完整 model ID 后再点选该项会被判定为取消选择而清空，blur 时也不会再触发
-  // handleModelIdChange，导致新建模型时 name/group/type/modelCard 无法回填。
-  const handleModelIdSearchChange = useCallback(
-    (value: string) => {
-      setModelIdSearchValue(value);
-      form.setValue('modelID', value);
-    },
-    [form]
-  );
+  const applyCatalogMetadata = useCallback(
+    (selectedModel: ProviderModel, providerId: string) => {
+      const catalogKey = `${providerId}:${selectedModel.id}`;
+      if (lastAppliedCatalogKeyRef.current === catalogKey) return;
 
-  const handleModelIdChange = useCallback(
-    (modelId: string) => {
-      setModelIdInput(modelId);
-      setModelIdSearchValue(modelId);
-      form.setValue('modelID', modelId);
-
-      const selectedModel = selectedProviderModels.find((m: ProviderModel) => m.id === modelId);
-
-      if (selectedModel && !isEdit) {
+      if (!isEdit) {
         form.setValue('name', selectedModel.display_name || selectedModel.name || '');
-        form.setValue('group', selectedModel.family || selectedProvider);
+        form.setValue('group', selectedModel.family || providerId);
         const normalizedType = selectedModel.type?.replace(/-/g, '_');
         if (normalizedType && modelTypeSchema.safeParse(normalizedType).success) {
           form.setValue('type', normalizedType as ModelType);
         }
-        const modelCard: CreateModelInput['modelCard'] = {
-          reasoning: {
-            supported: selectedModel.reasoning?.supported || false,
-            default: selectedModel.reasoning?.default || false,
-          },
-          reasoningEfforts: deriveReasoningEfforts(selectedModel.reasoning_options),
-          toolCall: selectedModel.tool_call,
-          temperature: selectedModel.temperature,
-          modalities: {
-            input: selectedModel.modalities?.input || [],
-            output: selectedModel.modalities?.output || [],
-          },
-          vision: resolveVision(selectedModel),
-          cost: {
-            input: selectedModel.cost?.input,
-            output: selectedModel.cost?.output,
-            cacheRead: selectedModel.cost?.cache_read,
-            cacheWrite: selectedModel.cost?.cache_write,
-          },
-          limit: {
-            context: selectedModel.limit?.context || 0,
-            output: selectedModel.limit?.output || 0,
-          },
-          knowledge: selectedModel.knowledge,
-          releaseDate: selectedModel.release_date,
-          lastUpdated: selectedModel.last_updated,
-        };
-        form.setValue('modelCard', modelCard);
+      } else {
+        // 编辑模式下仅刷新右侧模型卡，保留左侧名称/分组/类型等人工维护字段。
+        catalogRefreshedInEditRef.current = true;
+      }
+
+      form.setValue('modelCard', buildModelCardFromCatalog(selectedModel));
+      lastAppliedCatalogKeyRef.current = catalogKey;
+    },
+    [form, isEdit]
+  );
+
+  // 用户键入时实时同步 form 值，避免 blur/submit 竞态导致提交旧值。
+  // 不要同步 modelIdInput：它是 AutoComplete 的已提交选中值，避免打字中途干扰选中状态。
+  const handleModelIdSearchChange = useCallback(
+    (value: string) => {
+      setModelIdSearchValue(value);
+      form.setValue('modelID', value);
+      if (!isEdit) {
+        const matched = findCatalogModel(selectedProviderModels, value);
+        if (matched) {
+          applyCatalogMetadata(matched, selectedProvider);
+        }
       }
     },
-    [selectedProviderModels, selectedProvider, form, isEdit]
+    [applyCatalogMetadata, form, isEdit, selectedProvider, selectedProviderModels]
+  );
+
+  const handleModelIdChange = useCallback(
+    (modelId: string) => {
+      const selectedModel = findCatalogModel(selectedProviderModels, modelId);
+      const resolvedId = selectedModel ? selectedModel.id : modelId;
+      setModelIdInput(resolvedId);
+      setModelIdSearchValue(resolvedId);
+      form.setValue('modelID', resolvedId);
+
+      if (selectedModel) {
+        applyCatalogMetadata(selectedModel, selectedProvider);
+      }
+    },
+    [applyCatalogMetadata, form, selectedProvider, selectedProviderModels]
   );
 
   const onSubmit = async (data: CreateModelInput) => {
@@ -273,13 +307,28 @@ export function ModelsActionDialog() {
           settings: data.settings,
           remark: data.remark,
         };
-        const editedPrices = referencePriceFields.filter((field) => {
-          const original = currentRow.missingReferencePrices?.includes(field) ? undefined : currentRow.modelCard.cost?.[field];
-          return data.modelCard.cost?.[field] !== original;
-        }).map((field) => ({ field, missing: data.modelCard.cost?.[field] == null }));
+        const shouldReplaceAllPrices = catalogRefreshedInEditRef.current && data.modelID !== currentRow.modelID;
+        const editedPrices = shouldReplaceAllPrices
+          ? referencePriceFields.map((field) => ({ field, missing: data.modelCard.cost?.[field] == null }))
+          : referencePriceFields
+              .filter((field) => {
+                const original = currentRow.missingReferencePrices?.includes(field) ? undefined : currentRow.modelCard.cost?.[field];
+                return data.modelCard.cost?.[field] !== original;
+              })
+              .map((field) => ({ field, missing: data.modelCard.cost?.[field] == null }));
         await updateModel.mutateAsync({ id: currentRow.id, input: updateData, editedPrices, expectedVersion: currentRow.editVersion });
       } else {
-        await createModel.mutateAsync(data);
+        let submitData = data;
+        if (!lastAppliedCatalogKeyRef.current && isModelCardEmpty(data.modelCard)) {
+          const matched = findCatalogModel(selectedProviderModels, data.modelID);
+          if (matched) {
+            submitData = {
+              ...data,
+              modelCard: buildModelCardFromCatalog(matched),
+            };
+          }
+        }
+        await createModel.mutateAsync(submitData);
       }
       handleClose();
     } catch (_error) {
@@ -294,6 +343,8 @@ export function ModelsActionDialog() {
     setDeveloperSearchValue('');
     setModelIdInput('');
     setModelIdSearchValue('');
+    lastAppliedCatalogKeyRef.current = null;
+    catalogRefreshedInEditRef.current = false;
   }, [form, setOpen]);
 
   return (

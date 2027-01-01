@@ -8,14 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 	"golang.org/x/sync/singleflight"
 
 	_ "embed"
 
+	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -382,4 +385,193 @@ func (h *heldCatalog) clear() {
 	}
 
 	h.payload = nil
+}
+
+// CatalogModelMatch holds the normalized metadata extracted for a single model catalog entry.
+type CatalogModelMatch struct {
+	Developer string
+	ModelID   string
+	Canonical string
+	Name      string
+	Group     string
+	Icon      string
+	Type      *model.Type
+	ModelCard *objects.ModelCard
+	Source    string
+}
+
+type catalogRawCandidate struct {
+	provider string
+	modelID  string
+	raw      string
+}
+
+// LookupModel searches the cached filtered catalog for a single matching model entry.
+// It scans providers via gjson and only unmarshals the matched entry.
+func (s *CatalogService) LookupModel(ctx context.Context, developer, modelID string) (*CatalogModelMatch, error) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return nil, nil
+	}
+	snap, err := s.Snapshot(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	providers := gjson.GetBytes(snap.Data, "providers")
+	if !providers.IsObject() {
+		return nil, nil
+	}
+	candidate, ok := findCatalogCandidate(providers, canonDeveloper(developer), modelID)
+	if !ok {
+		return nil, nil
+	}
+	return buildCatalogModelMatch(candidate, snap.Source)
+}
+
+func canonDeveloper(dev string) string {
+	switch normalized := strings.ToLower(strings.TrimSpace(dev)); normalized {
+	case "moonshotai", "moonshot-ai":
+		return "moonshot"
+	case "deepseek-ai":
+		return "deepseek"
+	case "qwen":
+		return "alibaba"
+	default:
+		return normalized
+	}
+}
+
+func canonicalDeveloper(canonical string) string {
+	owner, _, ok := strings.Cut(strings.TrimSpace(canonical), "/")
+	if !ok {
+		return ""
+	}
+	return canonDeveloper(owner)
+}
+
+func findCatalogCandidate(providers gjson.Result, dev, modelID string) (catalogRawCandidate, bool) {
+	var exact, ci []catalogRawCandidate
+	providers.ForEach(func(key, value gjson.Result) bool {
+		if dev != "" && key.Str != dev {
+			return true
+		}
+		pExact, pCI := scanProviderModels(value.Get("models"), key.Str, modelID)
+		exact = append(exact, pExact...)
+		if len(exact) == 0 {
+			ci = append(ci, pCI...)
+		}
+		return dev == ""
+	})
+	if dev != "" {
+		if len(exact) > 0 {
+			return exact[0], true
+		}
+		if len(ci) == 1 {
+			return ci[0], true
+		}
+		return catalogRawCandidate{}, false
+	}
+	candidates := exact
+	if len(candidates) == 0 {
+		candidates = ci
+	}
+	return pickCatalogCandidate(candidates)
+}
+
+func scanProviderModels(models gjson.Result, provider, target string) (exact, ci []catalogRawCandidate) {
+	if !models.IsArray() {
+		return nil, nil
+	}
+	models.ForEach(func(_, entry gjson.Result) bool {
+		id := entry.Get("id").Str
+		if id == "" {
+			return true
+		}
+		if id == target {
+			exact = append(exact, catalogRawCandidate{provider: provider, modelID: id, raw: entry.Raw})
+			return true
+		}
+		if len(exact) == 0 && strings.EqualFold(id, target) {
+			ci = append(ci, catalogRawCandidate{provider: provider, modelID: id, raw: entry.Raw})
+		}
+		return true
+	})
+	return exact, ci
+}
+
+func pickCatalogCandidate(candidates []catalogRawCandidate) (catalogRawCandidate, bool) {
+	if len(candidates) == 1 {
+		return candidates[0], true
+	}
+	if len(candidates) == 0 {
+		return catalogRawCandidate{}, false
+	}
+	var official []catalogRawCandidate
+	for _, c := range candidates {
+		owner := canonicalDeveloper(gjson.Get(c.raw, "canonical_model_id").Str)
+		if owner != "" && owner == canonDeveloper(c.provider) {
+			official = append(official, c)
+		}
+	}
+	if len(official) == 1 {
+		return official[0], true
+	}
+	return catalogRawCandidate{}, false
+}
+
+func applyCatalogMatchRates(card *objects.ModelCard, entry map[string]any, provider, modelID, canonical string) {
+	for _, rate := range offerRates(entry) {
+		field := string(rate.Field)
+		dst := card.Cost.Field(field)
+		if dst == nil {
+			continue
+		}
+		if rate.Base != nil {
+			*dst = *rate.Base
+			card.CatalogPrices[field] = objects.CatalogPrice{
+				Provider:  provider,
+				ModelID:   modelID,
+				Canonical: canonical,
+				Follow:    false,
+			}
+			continue
+		}
+		card.CatalogPrices[field] = objects.CatalogPrice{Missing: true}
+	}
+}
+
+func buildCatalogModelMatch(candidate catalogRawCandidate, source string) (*CatalogModelMatch, error) {
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(candidate.raw), &entry); err != nil {
+		return nil, fmt.Errorf("decode catalog model %q: %w", candidate.modelID, err)
+	}
+	canonical := modelString(entry, "canonical_model_id")
+	card, err := buildCatalogModelCard(entry)
+	if err != nil {
+		return nil, err
+	}
+	applyCatalogMatchRates(card, entry, candidate.provider, candidate.modelID, canonical)
+	name := modelString(entry, "display_name")
+	if name == "" {
+		name = modelString(entry, "name")
+	}
+	group := modelString(entry, "family")
+	if group == "" {
+		group = candidate.provider
+	}
+	var typ *model.Type
+	if rawType := catalogModelType(modelString(entry, "type")); model.TypeValidator(model.Type(rawType)) == nil {
+		typ = lo.ToPtr(model.Type(rawType))
+	}
+	return &CatalogModelMatch{
+		Developer: candidate.provider,
+		ModelID:   candidate.modelID,
+		Canonical: canonical,
+		Name:      name,
+		Group:     group,
+		Icon:      candidate.provider,
+		Type:      typ,
+		ModelCard: card,
+		Source:    source,
+	}, nil
 }
